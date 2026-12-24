@@ -79,6 +79,22 @@ import {
 type MasterCounts = Record<string, number>;
 const resources = ["categories", "units", "suppliers", "products", "raw-materials"] as const;
 
+// Money is stored in minor units; the interface always shows Rupiah.
+function money(minor: number): string {
+  return new Intl.NumberFormat("id-ID", {
+    style: "currency",
+    currency: "IDR",
+    maximumFractionDigits: 0,
+  }).format((minor ?? 0) / 100);
+}
+function rupiahInput(minorValue: string): string {
+  const value = Number(minorValue || 0);
+  return value === 0 ? "0" : String(value / 100);
+}
+function toMinor(rupiahValue: string): string {
+  return String(Math.round(Number(rupiahValue || 0) * 100));
+}
+
 export default function HomePage() {
   const [locale, setLocale] = useState<Locale>("en");
   const [presetId, setPresetId] = useState<string>(defaultBrand.id);
@@ -87,6 +103,8 @@ export default function HomePage() {
   const [restoring, setRestoring] = useState(true);
   const [email, setEmail] = useState("owner@demo.mypos.local");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [posSearch, setPosSearch] = useState("");
   const [websites, setWebsites] = useState<Website[]>([]);
   const [counts, setCounts] = useState<MasterCounts>({});
   const [status, setStatus] = useState("");
@@ -200,9 +218,16 @@ export default function HomePage() {
       localStorage.setItem("mypos-active-website", currentWebsite.id);
     }
     if (currentWebsite) {
-      setBrand(await getBrand(currentWebsite.id, session.access_token));
-      setSettings(await getSettings(currentWebsite.id, session.access_token));
-      setPayments((await listPaymentMethods(currentWebsite.id, session.access_token)).data);
+      try { setBrand(await getBrand(currentWebsite.id, session.access_token)); } catch { setBrand(null); }
+      try { setSettings(await getSettings(currentWebsite.id, session.access_token)); } catch { setSettings(null); }
+      try {
+        const methods = (await listPaymentMethods(currentWebsite.id, session.access_token)).data;
+        setPayments(methods);
+        const firstActive = methods.find((method) => method.active);
+        if (firstActive) {
+          setPosForm((form) => (form.paymentMethodId ? form : { ...form, paymentMethodId: firstActive.id }));
+        }
+      } catch { setPayments([]); }
       try {
         setUsers((await listWebsiteUsers(currentWebsite.id, session.access_token)).data);
         setUsersForbidden(false);
@@ -238,15 +263,9 @@ export default function HomePage() {
         setStock([]);
         setPurchases([]);
       }
-      try {
-        setCatalogItems((await listCatalog(currentWebsite.id, session.access_token)).data);
-        setCurrentShift((await getCurrentShift(currentWebsite.id, session.access_token)).shift);
-        setSales((await listSales(currentWebsite.id, session.access_token)).data);
-      } catch {
-        setCatalogItems([]);
-        setCurrentShift(null);
-        setSales([]);
-      }
+      try { setCatalogItems((await listCatalog(currentWebsite.id, session.access_token)).data); } catch { setCatalogItems([]); }
+      try { setCurrentShift((await getCurrentShift(currentWebsite.id, session.access_token)).shift); } catch { setCurrentShift(null); }
+      try { setSales((await listSales(currentWebsite.id, session.access_token)).data); } catch { setSales([]); }
       try {
         setRecipes((await listRecipes(currentWebsite.id, session.access_token)).data);
         setProductions((await listProductions(currentWebsite.id, session.access_token)).data);
@@ -355,7 +374,18 @@ export default function HomePage() {
     const item = catalogItems.find((entry) => entry.product_id === productId);
     return sum + (item ? item.price_minor * quantity : 0);
   }, 0);
-  const cartTotal = Math.max(0, cartSubtotal - Number(posForm.discount || 0));
+  const cartDiscount = Math.min(cartSubtotal, Number(posForm.discount || 0));
+  const cartTaxable = Math.max(0, cartSubtotal - cartDiscount);
+  const cartTax = settings?.tax_enabled
+    ? Math.round((cartTaxable * settings.tax_rate_bps) / 10000)
+    : 0;
+  const cartService = settings?.service_charge_enabled
+    ? Math.round((cartTaxable * settings.service_charge_bps) / 10000)
+    : 0;
+  const cartBeforeRounding = cartTaxable + cartTax + cartService;
+  const cartTotal = settings && settings.rounding_minor > 1
+    ? Math.round(cartBeforeRounding / settings.rounding_minor) * settings.rounding_minor
+    : cartBeforeRounding;
 
   async function reloadPOS() {
     if (!website || !accessToken) return;
@@ -735,7 +765,7 @@ export default function HomePage() {
   }
 
   const shellStyle = {
-    "--brand-accent": preset.accentColor,
+    "--brand-accent": brand?.accent_color ?? preset.accentColor,
     "--brand-accent-strong": preset.accentStrong,
     "--brand-accent-soft": preset.accentSoft,
   } as React.CSSProperties;
@@ -748,13 +778,15 @@ export default function HomePage() {
             <span className="brand-mark">{preset.initials}</span>
             <div>
               <div className="brand-name">{preset.name}</div>
-              <div className="brand-domain">{preset.domain}</div>
+              <div className="brand-domain">{t.tagline}</div>
             </div>
           </div>
-          <h1>{t.login}</h1>
-          <p className="lead">{t.tagline}</p>
+          <div>
+            <h1>{t.login}</h1>
+            <p className="lead">{t.signInHint}</p>
+          </div>
           {restoring ? (
-            <p role="status">{t.loading}</p>
+            <p role="status" className="muted">{t.loading}</p>
           ) : (
             <form onSubmit={onLogin} className="form">
               <div className="field">
@@ -763,20 +795,24 @@ export default function HomePage() {
               </div>
               <div className="field">
                 <label htmlFor="password">{t.password}</label>
-                <input id="password" value={password} onChange={(event) => setPassword(event.target.value)} type="password" required />
+                <div className="password-wrap">
+                  <input id="password" value={password} onChange={(event) => setPassword(event.target.value)} type={showPassword ? "text" : "password"} required />
+                  <button className="button secondary" type="button" onClick={() => setShowPassword(!showPassword)}>
+                    {showPassword ? t.hidePassword : t.showPassword}
+                  </button>
+                </div>
               </div>
-              <button className="button" type="submit">{t.login}</button>
-              <p className="form-hint">{t.signInHint}</p>
+              <button className="button button-block" type="submit">{t.login}</button>
               {status ? <p role="status">{status}</p> : null}
             </form>
           )}
-          <label className="topbar-language">
-            {t.language}
-            <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
+          <div className="field">
+            <label htmlFor="login-language">{t.language}</label>
+            <select id="login-language" value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
               <option value="en">{t.english}</option>
               <option value="id">{t.indonesian}</option>
             </select>
-          </label>
+          </div>
         </main>
       </div>
     );
@@ -788,20 +824,25 @@ export default function HomePage() {
       {navOpen ? <button className="scrim" aria-label={t.menu} onClick={() => setNavOpen(false)} /> : null}
       <aside className={navOpen ? "sidebar open" : "sidebar"}>
         <div className="brand-block">
-          <span className="brand-mark">{preset.initials}</span>
+          <span className="brand-mark">{brand?.initials ?? preset.initials}</span>
           <div>
-            <div className="brand-name">{preset.name}</div>
-            <div className="brand-domain">{preset.domain}</div>
+            <div className="brand-name">{brand?.name ?? preset.name}</div>
+            <div className="brand-domain">{website?.name ?? ""}</div>
           </div>
         </div>
-        <div className="brand-picker">
-          <label htmlFor="brand-preset">{t.brandPreset}</label>
-          <select id="brand-preset" value={presetId} onChange={(event) => setPresetId(event.target.value)}>
-            {brandPresets.map((item) => (
-              <option key={item.id} value={item.id}>{item.name}</option>
+        <div className="website-switcher">
+          <label htmlFor="active-website">{t.activeWebsite}</label>
+          <select
+            id="active-website"
+            value={website?.id ?? ""}
+            onChange={(event) => switchWebsite(event.target.value)}
+          >
+            {websites.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}{item.active === false ? " (archived)" : ""}
+              </option>
             ))}
           </select>
-          <p className="caption muted">{t.activeBrand}: <strong>{preset.name}</strong></p>
         </div>
         <nav aria-label={t.menu}>
           {navGroups.map((group) => (
@@ -827,6 +868,10 @@ export default function HomePage() {
             </section>
           ))}
         </nav>
+        <div className="sidebar-user">
+          <span className="badge ok">{online ? t.onlineLabel : t.offlineLabel}</span>
+          <span className="caption">{t.queuedOperations}: {offlineQueue.length}</span>
+        </div>
       </aside>
 
       <div className="main-column">
@@ -835,209 +880,324 @@ export default function HomePage() {
             {t.menu}
           </button>
           <div className="topbar-context">
-            <strong>{preset.name}</strong>
-            <span>{preset.domain}</span>
+            <strong>{website?.name ?? ""}</strong>
+            <span>{brand?.name ?? preset.name}</span>
           </div>
-          <button className="button" type="button" onClick={onLogout}>{t.logout}</button>
-          <label className="topbar-language">
-            {t.language}
-            <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
-              <option value="en">{t.english}</option>
-              <option value="id">{t.indonesian}</option>
-            </select>
-          </label>
+          <div className="topbar-actions">
+            <label className="topbar-language">
+              {t.language}
+              <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
+                <option value="en">{t.english}</option>
+                <option value="id">{t.indonesian}</option>
+              </select>
+            </label>
+            <button className="button secondary" type="button" onClick={onLogout}>{t.logout}</button>
+          </div>
         </header>
 
         <main className="content" id="content">
-          <h1>{viewTitles[view]}</h1>
-          {website ? <p className="lead">{website.name} ({website.slug})</p> : null}
-          {status ? <p role="status">{status}</p> : null}
+          <div className="page-head">
+            <div>
+              <h1>{viewTitles[view]}</h1>
+              {website ? <p className="lead">{website.name}</p> : null}
+            </div>
+            <span className={online ? "badge ok" : "badge warn"}>{online ? t.onlineLabel : t.offlineLabel}</span>
+          </div>
+          {status ? <p role="status" className={status === t.error ? "status-banner error" : "status-banner"}>{status}</p> : null}
 
           {view === "pos" && website ? (
-            <section className="section panel">
-              <h2>{t.pos}</h2>
-              <h3>{t.shift}</h3>
-              {currentShift ? (
-                <>
-                  <dl className="meta-grid">
-                    <div className="meta-item"><dt>{t.openingCash}</dt><dd>{currentShift.opening_cash_minor}</dd></div>
-                    <div className="meta-item"><dt>{t.cashSales}</dt><dd>{currentShift.cash_sales_minor}</dd></div>
-                    <div className="meta-item"><dt>{t.expectedCash}</dt><dd>{currentShift.expected_cash_minor}</dd></div>
-                  </dl>
-                  <form onSubmit={onCloseShift} className="form">
+            <div className="stack">
+              <section className="panel shift-bar">
+                <div>
+                  <h2>{t.shift}</h2>
+                  {currentShift ? (
+                    <p>{t.openingCash}: {money(currentShift.opening_cash_minor)} - {t.cashSales}: {money(currentShift.cash_sales_minor)} - {t.expectedCash}: {money(currentShift.expected_cash_minor)}</p>
+                  ) : (
+                    <p><span className="badge warn">{t.noOpenShift}</span></p>
+                  )}
+                </div>
+                {currentShift ? (
+                  <form onSubmit={onCloseShift} className="button-row">
                     <div className="field">
                       <label htmlFor="counted-cash">{t.countedCash}</label>
-                      <input id="counted-cash" type="number" min="0" value={posForm.countedCash} onChange={(event) => setPosForm({ ...posForm, countedCash: event.target.value })} required />
+                      <input id="counted-cash" type="number" min="0" value={rupiahInput(posForm.countedCash)} onChange={(event) => setPosForm({ ...posForm, countedCash: toMinor(event.target.value) })} required />
                     </div>
                     <div className="field">
                       <label htmlFor="shift-note">{t.note}</label>
                       <input id="shift-note" value={posForm.note} onChange={(event) => setPosForm({ ...posForm, note: event.target.value })} />
                     </div>
-                    <button className="button" type="submit">{t.closeShift}</button>
+                    <button className="button secondary" type="submit">{t.closeShift}</button>
                   </form>
-                </>
-              ) : (
-                <form onSubmit={onOpenShift} className="form">
-                  <p>{t.noOpenShift}</p>
-                  <div className="field">
-                    <label htmlFor="opening-cash">{t.openingCash}</label>
-                    <input id="opening-cash" type="number" min="0" value={posForm.openingCash} onChange={(event) => setPosForm({ ...posForm, openingCash: event.target.value })} required />
+                ) : (
+                  <form onSubmit={onOpenShift} className="button-row">
+                    <div className="field">
+                      <label htmlFor="opening-cash">{t.openingCash}</label>
+                      <input id="opening-cash" type="number" min="0" value={rupiahInput(posForm.openingCash)} onChange={(event) => setPosForm({ ...posForm, openingCash: toMinor(event.target.value) })} required />
+                    </div>
+                    <button className="button" type="submit">{t.openShift}</button>
+                  </form>
+                )}
+              </section>
+
+              <div className="pos-layout">
+                <section className="panel">
+                  <div className="toolbar">
+                    <div className="field search-field">
+                      <label htmlFor="pos-search">{t.searchProducts}</label>
+                      <input id="pos-search" value={posSearch} onChange={(event) => setPosSearch(event.target.value)} placeholder={t.searchProducts} />
+                    </div>
                   </div>
-                  <button className="button" type="submit">{t.openShift}</button>
-                </form>
-              )}
-              <h3>{t.catalog}</h3>
-              <ul>
-                {catalogItems.map((item) => (
-                  <li key={item.product_id}>
-                    {item.name} ({item.sku}) - {item.price_minor}
-                    {item.track_stock ? ` - ${t.available}: ${item.available_milli / 1000}` : ""}
-                    <button className="button" type="button" onClick={() => setCart({ ...cart, [item.product_id]: (cart[item.product_id] ?? 0) + 1 })}>{t.addToCart}</button>
-                  </li>
-                ))}
-              </ul>
-              <h3>{t.cart}</h3>
-              <ul>
-                {cartEntries.map(([productId, quantity]) => {
-                  const item = catalogItems.find((entry) => entry.product_id === productId);
-                  return (
-                    <li key={productId}>
-                      {item?.name} x {quantity} - {(item?.price_minor ?? 0) * quantity}
-                      <button className="button" type="button" onClick={() => setCart({ ...cart, [productId]: Math.max(0, quantity - 1) })}>-</button>
-                    </li>
-                  );
-                })}
-              </ul>
-              <form onSubmit={onCheckout} className="form">
-                <div className="field">
-                  <label htmlFor="pos-discount">{t.discount}</label>
-                  <input id="pos-discount" type="number" min="0" value={posForm.discount} onChange={(event) => setPosForm({ ...posForm, discount: event.target.value })} />
-                </div>
-                <div className="field">
-                  <label htmlFor="pos-payment">{t.paymentMethods}</label>
-                  <select id="pos-payment" value={posForm.paymentMethodId} onChange={(event) => setPosForm({ ...posForm, paymentMethodId: event.target.value })} required>
-                    <option value="" />
-                    {payments.filter((method) => method.active).map((method) => (
-                      <option key={method.id} value={method.id}>{method.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="pos-tendered">{t.tendered}</label>
-                  <input id="pos-tendered" type="number" min="0" value={posForm.tendered} onChange={(event) => setPosForm({ ...posForm, tendered: event.target.value })} />
-                </div>
-                <p>{t.salesTotal}: {cartTotal}</p>
-                <button className="button" type="submit">{t.checkout}</button>
-              </form>
-              {lastSale ? (
-                <>
-                  <h3>{t.receipt}</h3>
-                  <div className="panel">
-                    <p><strong>{lastSale.brand_name}</strong></p>
-                    {lastSale.receipt_header ? <p>{lastSale.receipt_header}</p> : null}
-                    <p>{lastSale.number} - {lastSale.cashier_name}</p>
-                    <ul>
+                  {catalogItems.filter((item) => item.name.toLowerCase().includes(posSearch.toLowerCase()) || item.sku.toLowerCase().includes(posSearch.toLowerCase())).length === 0 ? (
+                    <div className="empty"><strong>{t.noDataYet}</strong>{t.catalog}</div>
+                  ) : (
+                    <div className="product-grid">
+                      {catalogItems
+                        .filter((item) => item.name.toLowerCase().includes(posSearch.toLowerCase()) || item.sku.toLowerCase().includes(posSearch.toLowerCase()))
+                        .map((item) => {
+                          const outOfStock = item.track_stock && item.available_milli <= 0 && !(settings?.allow_negative_stock);
+                          return (
+                            <article key={item.product_id} className="product-card">
+                              <span className="name">{item.name}</span>
+                              <span className="caption">{item.sku}</span>
+                              <span className="price">{money(item.price_minor)}</span>
+                              {item.track_stock ? (
+                                outOfStock
+                                  ? <span className="badge danger">{t.outOfStockLabel}</span>
+                                  : <span className="caption">{t.available}: {item.available_milli / 1000}</span>
+                              ) : null}
+                              <button
+                                className="button secondary"
+                                type="button"
+                                disabled={outOfStock}
+                                onClick={() => setCart({ ...cart, [item.product_id]: (cart[item.product_id] ?? 0) + 1 })}
+                              >
+                                {t.addToCart}
+                              </button>
+                            </article>
+                          );
+                        })}
+                    </div>
+                  )}
+                </section>
+
+                <aside className="panel cart-panel">
+                  <h2>{t.cart}</h2>
+                  {cartEntries.length === 0 ? (
+                    <div className="empty"><strong>{t.cartEmpty}</strong></div>
+                  ) : (
+                    <div className="cart-lines">
+                      {cartEntries.map(([productId, quantity]) => {
+                        const item = catalogItems.find((entry) => entry.product_id === productId);
+                        return (
+                          <div key={productId} className="cart-line">
+                            <div>
+                              <div>{item?.name}</div>
+                              <span className="caption">{money(item?.price_minor ?? 0)}</span>
+                            </div>
+                            <span className="qty-control">
+                              <button type="button" aria-label="-" onClick={() => setCart({ ...cart, [productId]: Math.max(0, quantity - 1) })}>-</button>
+                              <strong>{quantity}</strong>
+                              <button type="button" aria-label="+" onClick={() => setCart({ ...cart, [productId]: quantity + 1 })}>+</button>
+                            </span>
+                            <strong>{money((item?.price_minor ?? 0) * quantity)}</strong>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <form onSubmit={onCheckout} className="form">
+                    <div className="field">
+                      <label htmlFor="pos-discount">{t.discount}</label>
+                      <input id="pos-discount" type="number" min="0" value={rupiahInput(posForm.discount)} onChange={(event) => setPosForm({ ...posForm, discount: toMinor(event.target.value) })} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="pos-payment">{t.paymentMethods}</label>
+                      <select id="pos-payment" value={posForm.paymentMethodId} onChange={(event) => setPosForm({ ...posForm, paymentMethodId: event.target.value })} required>
+                        <option value="" />
+                        {payments.filter((method) => method.active).map((method) => (
+                          <option key={method.id} value={method.id}>{method.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="pos-tendered">{t.tendered}</label>
+                      <input id="pos-tendered" type="number" min="0" value={rupiahInput(posForm.tendered)} onChange={(event) => setPosForm({ ...posForm, tendered: toMinor(event.target.value) })} />
+                    </div>
+                    <div className="totals">
+                      <div className="row"><span>{t.subtotal}</span><span>{money(cartSubtotal)}</span></div>
+                      {cartDiscount > 0 ? <div className="row"><span>{t.discount}</span><span>-{money(cartDiscount)}</span></div> : null}
+                      {cartTax > 0 ? <div className="row"><span>{t.tax}</span><span>{money(cartTax)}</span></div> : null}
+                      {cartService > 0 ? <div className="row"><span>{t.serviceCharge}</span><span>{money(cartService)}</span></div> : null}
+                      <div className="row grand"><span>{t.salesTotal}</span><span>{money(cartTotal)}</span></div>
+                      {Number(posForm.tendered || 0) > cartTotal ? (
+                        <div className="row"><span>{t.change}</span><span>{money(Number(posForm.tendered || 0) - cartTotal)}</span></div>
+                      ) : null}
+                    </div>
+                    <button className="button button-block" type="submit" disabled={cartEntries.length === 0}>{t.checkout}</button>
+                  </form>
+                  {lastSale ? (
+                    <div className="receipt" style={{ marginTop: 18 }}>
+                      <strong>{lastSale.brand_name}</strong>
+                      {lastSale.receipt_header ? <span>{lastSale.receipt_header}</span> : null}
+                      <span className="caption">{lastSale.number} - {lastSale.cashier_name}</span>
                       {lastSale.items.map((item) => (
-                        <li key={item.id}>{item.product_name} x {item.quantity_milli / 1000} - {item.line_total_minor}</li>
+                        <div key={item.id} className="totals"><div className="row"><span>{item.product_name} x {item.quantity_milli / 1000}</span><span>{money(item.line_total_minor)}</span></div></div>
                       ))}
-                    </ul>
-                    <p>{t.discount}: {lastSale.discount_minor}</p>
-                    <p>{t.salesTotal}: {lastSale.total_minor}</p>
-                    {lastSale.payments.map((payment, index) => (
-                      <p key={index}>{payment.kind}: {payment.amount_minor} - {t.change}: {payment.change_minor}</p>
-                    ))}
-                    {lastSale.receipt_footer ? <p>{lastSale.receipt_footer}</p> : null}
+                      <div className="totals">
+                        <div className="row"><span>{t.discount}</span><span>{money(lastSale.discount_minor)}</span></div>
+                        <div className="row grand"><span>{t.salesTotal}</span><span>{money(lastSale.total_minor)}</span></div>
+                        {lastSale.payments.map((payment, index) => (
+                          <div key={index} className="row"><span>{payment.kind}</span><span>{money(payment.amount_minor)} - {t.change}: {money(payment.change_minor)}</span></div>
+                        ))}
+                      </div>
+                      {lastSale.receipt_footer ? <span className="caption">{lastSale.receipt_footer}</span> : null}
+                    </div>
+                  ) : null}
+                </aside>
+              </div>
+
+              <section className="panel">
+                <h2>{t.salesHistory}</h2>
+                {sales.length === 0 ? (
+                  <div className="empty"><strong>{t.noSalesYet}</strong></div>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="data">
+                      <thead><tr><th>{t.receipt}</th><th>{t.status}</th><th>{t.cashier}</th><th className="num">{t.salesTotal}</th></tr></thead>
+                      <tbody>
+                        {sales.map((sale) => (
+                          <tr key={sale.id}>
+                            <td>{sale.number}</td>
+                            <td><span className="badge ok">{sale.status}</span></td>
+                            <td>{sale.cashier_name}</td>
+                            <td className="num">{money(sale.total_minor)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                </>
-              ) : null}
-              <h3>{t.salesHistory}</h3>
-              <ul>
-                {sales.map((sale) => (
-                  <li key={sale.id}>{sale.number} - {sale.status} - {sale.total_minor} - {sale.cashier_name}</li>
-                ))}
-              </ul>
-            </section>
+                )}
+              </section>
+            </div>
           ) : null}
 
-          {view === "warehouse" && website && summary ? (
-            <section className="section panel">
-              <h2>{t.warehouseDashboard}</h2>
-              <dl className="meta-grid">
-                <div className="meta-item"><dt>{t.inventoryValue}</dt><dd>{summary.total_value_minor}</dd></div>
-                <div className="meta-item"><dt>{t.lowStock}</dt><dd>{summary.low_stock_count}</dd></div>
-                <div className="meta-item"><dt>{t.outOfStock}</dt><dd>{summary.out_of_stock_count}</dd></div>
-                <div className="meta-item"><dt>{t.pendingPurchases}</dt><dd>{summary.pending_purchases}</dd></div>
-                <div className="meta-item"><dt>{t.payable}</dt><dd>{summary.payable_minor}</dd></div>
-              </dl>
-              <h3>{t.stock}</h3>
-              <ul>
-                {stock.map((balance) => (
-                  <li key={`${balance.item_type}-${balance.item_id}`}>
-                    {balance.item_name} ({balance.sku}) - {t.quantity}: {balance.quantity_milli / 1000} - {t.inventoryValue}: {balance.value_minor}
-                    {balance.low_stock ? ` - ${t.lowStock}` : ""}
-                  </li>
-                ))}
-              </ul>
-              <h3>{t.purchases}</h3>
-              <ul>
-                {purchases.map((purchase) => (
-                  <li key={purchase.id}>
-                    {purchase.number} - {purchase.supplier_name} - {purchase.status} - {t.payable}: {purchase.payable_minor}
-                    {purchase.status === "ordered" || purchase.status === "partially_received" ? (
-                      <button className="button" type="button" onClick={() => onReceiveRemaining(purchase)}>{t.receiveRemaining}</button>
-                    ) : null}
-                    {purchase.payable_minor > 0 ? (
-                      <button className="button" type="button" onClick={() => onPayPayable(purchase)}>{t.payPayable}</button>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-              <form onSubmit={onCreatePurchase} className="form">
-                <div className="field">
-                  <label htmlFor="purchase-supplier">{t.supplier}</label>
-                  <select id="purchase-supplier" value={newPurchase.supplierId} onChange={(event) => setNewPurchase({ ...newPurchase, supplierId: event.target.value })} required>
-                    <option value="" />
-                    {suppliers.map((supplier) => (
-                      <option key={supplier.id} value={supplier.id}>{supplier.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="purchase-item">{t.item}</label>
-                  <select id="purchase-item" value={newPurchase.itemKey} onChange={(event) => setNewPurchase({ ...newPurchase, itemKey: event.target.value })} required>
-                    <option value="" />
-                    {catalog.map((item) => (
-                      <option key={`${item.itemType}-${item.id}`} value={`${item.itemType}|${item.id}`}>{item.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label htmlFor="purchase-quantity">{t.quantity}</label>
-                  <input id="purchase-quantity" type="number" min="0.001" step="0.001" value={newPurchase.quantity} onChange={(event) => setNewPurchase({ ...newPurchase, quantity: event.target.value })} required />
-                </div>
-                <div className="field">
-                  <label htmlFor="purchase-unit-cost">{t.unitCost}</label>
-                  <input id="purchase-unit-cost" type="number" min="0" value={newPurchase.unitCost} onChange={(event) => setNewPurchase({ ...newPurchase, unitCost: event.target.value })} required />
-                </div>
-                <button className="button" type="submit">{t.createPurchase}</button>
-              </form>
-            </section>
+          {view === "warehouse" && website ? (
+            <div className="stack">
+              {summary ? (
+                <dl className="kpi-grid">
+                  <div className="kpi"><dt>{t.inventoryValue}</dt><dd>{money(summary.total_value_minor)}</dd></div>
+                  <div className="kpi"><dt>{t.lowStock}</dt><dd>{summary.low_stock_count}</dd></div>
+                  <div className="kpi"><dt>{t.outOfStock}</dt><dd>{summary.out_of_stock_count}</dd></div>
+                  <div className="kpi"><dt>{t.pendingPurchases}</dt><dd>{summary.pending_purchases}</dd></div>
+                  <div className="kpi"><dt>{t.payable}</dt><dd>{money(summary.payable_minor)}</dd></div>
+                </dl>
+              ) : (
+                <div className="empty"><strong>{t.loading}</strong>{t.warehouseDashboard}</div>
+              )}
+              <section className="panel">
+                <h2>{t.stock}</h2>
+                {stock.length === 0 ? (
+                  <div className="empty"><strong>{t.noStockYet}</strong></div>
+                ) : (
+                  <div className="table-wrap"><table className="data">
+                    <thead><tr><th>{t.item}</th><th>SKU</th><th className="num">{t.quantity}</th><th className="num">{t.inventoryValue}</th><th>{t.status}</th></tr></thead>
+                    <tbody>
+                      {stock.map((balance) => (
+                        <tr key={`${balance.item_type}-${balance.item_id}`}>
+                          <td>{balance.item_name}</td><td>{balance.sku}</td>
+                          <td className="num">{balance.quantity_milli / 1000}</td>
+                          <td className="num">{money(balance.value_minor)}</td>
+                          <td>{balance.low_stock ? <span className="badge warn">{t.lowStock}</span> : <span className="badge ok">{t.available}</span>}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table></div>
+                )}
+              </section>
+              <div className="grid-2">
+                <section className="panel">
+                  <h2>{t.purchases}</h2>
+                  {purchases.length === 0 ? (
+                    <div className="empty"><strong>{t.noDataYet}</strong>{t.purchases}</div>
+                  ) : (
+                    <div className="table-wrap"><table className="data">
+                      <thead><tr><th>{t.receipt}</th><th>{t.supplier}</th><th>{t.status}</th><th className="num">{t.payable}</th><th>{t.actions}</th></tr></thead>
+                      <tbody>
+                        {purchases.map((purchase) => (
+                          <tr key={purchase.id}>
+                            <td>{purchase.number}</td><td>{purchase.supplier_name}</td>
+                            <td><span className="badge">{purchase.status}</span></td>
+                            <td className="num">{money(purchase.payable_minor)}</td>
+                            <td><div className="button-row">
+                              {purchase.status === "ordered" || purchase.status === "partially_received" ? (
+                                <button className="button secondary" type="button" onClick={() => onReceiveRemaining(purchase)}>{t.receiveRemaining}</button>
+                              ) : null}
+                              {purchase.payable_minor > 0 ? (
+                                <button className="button ghost" type="button" onClick={() => onPayPayable(purchase)}>{t.payPayable}</button>
+                              ) : null}
+                            </div></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table></div>
+                  )}
+                </section>
+                <section className="panel">
+                  <h2>{t.createPurchase}</h2>
+                  <form onSubmit={onCreatePurchase} className="form">
+                    <div className="field">
+                      <label htmlFor="purchase-supplier">{t.supplier}</label>
+                      <select id="purchase-supplier" value={newPurchase.supplierId} onChange={(event) => setNewPurchase({ ...newPurchase, supplierId: event.target.value })} required>
+                        <option value="" />
+                        {suppliers.map((supplier) => (<option key={supplier.id} value={supplier.id}>{supplier.name}</option>))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="purchase-item">{t.item}</label>
+                      <select id="purchase-item" value={newPurchase.itemKey} onChange={(event) => setNewPurchase({ ...newPurchase, itemKey: event.target.value })} required>
+                        <option value="" />
+                        {catalog.map((item) => (<option key={`${item.itemType}-${item.id}`} value={`${item.itemType}|${item.id}`}>{item.name}</option>))}
+                      </select>
+                    </div>
+                    <div className="form-grid">
+                      <div className="field">
+                        <label htmlFor="purchase-quantity">{t.quantity}</label>
+                        <input id="purchase-quantity" type="number" min="0.001" step="0.001" value={newPurchase.quantity} onChange={(event) => setNewPurchase({ ...newPurchase, quantity: event.target.value })} required />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="purchase-unit-cost">{t.unitCost}</label>
+                        <input id="purchase-unit-cost" type="number" min="0" value={rupiahInput(newPurchase.unitCost)} onChange={(event) => setNewPurchase({ ...newPurchase, unitCost: toMinor(event.target.value) })} required />
+                      </div>
+                    </div>
+                    <button className="button" type="submit">{t.createPurchase}</button>
+                  </form>
+                </section>
+              </div>
+            </div>
           ) : null}
 
-
-          {view === "recipes" && website && summary ? (
-            <section className="section panel">
-              <h2>{t.recipes}</h2>
-              <ul>
-                {recipes.map((recipe) => (
-                  <li key={recipe.id}>
-                    {recipe.product_name} v{recipe.version} - {recipe.status} - HPP: {recipe.unit_cost_minor} - {t.margin}: {recipe.margin_minor}
-                    {recipe.status !== "active" ? (
-                      <button className="button" type="button" onClick={async () => { await activateRecipe(website.id, recipe.id, accessToken); await reloadProduction(); }}>{t.activate}</button>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
+          {view === "recipes" && website ? (
+            <section className="panel">
+              {recipes.length === 0 ? (
+                <div className="empty"><strong>{t.noRecipesYet}</strong></div>
+              ) : (
+                <div className="table-wrap"><table className="data">
+                  <thead><tr><th>{t.product}</th><th>{t.status}</th><th className="num">HPP</th><th className="num">{t.margin}</th><th>{t.actions}</th></tr></thead>
+                  <tbody>
+                    {recipes.map((recipe) => (
+                      <tr key={recipe.id}>
+                        <td>{recipe.product_name} <span className="caption">v{recipe.version}</span></td>
+                        <td><span className={recipe.status === "active" ? "badge ok" : "badge"}>{recipe.status}</span></td>
+                        <td className="num">{money(recipe.unit_cost_minor)}</td>
+                        <td className="num">{money(recipe.margin_minor)}</td>
+                        <td>{recipe.status !== "active" ? (
+                          <button className="button secondary" type="button" onClick={async () => { await activateRecipe(website.id, recipe.id, accessToken); await reloadProduction(); }}>{t.activate}</button>
+                        ) : null}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table></div>
+              )}
               <form onSubmit={onCreateRecipe} className="form">
                 <div className="field">
                   <label htmlFor="recipe-product">{t.products}</label>
@@ -1067,20 +1227,27 @@ export default function HomePage() {
                 </div>
                 <div className="field">
                   <label htmlFor="recipe-additional">{t.additionalCost}</label>
-                  <input id="recipe-additional" type="number" min="0" value={recipeForm.additionalCost} onChange={(event) => setRecipeForm({ ...recipeForm, additionalCost: event.target.value })} />
+                  <input id="recipe-additional" type="number" min="0" value={rupiahInput(recipeForm.additionalCost)} onChange={(event) => setRecipeForm({ ...recipeForm, additionalCost: toMinor(event.target.value) })} />
                 </div>
-                <label>
+                <label className="check-field">
                   <input type="checkbox" checked={recipeForm.deductOnSale} onChange={(event) => setRecipeForm({ ...recipeForm, deductOnSale: event.target.checked })} />
                   {t.deductOnSale}
                 </label>
                 <button className="button" type="submit">{t.createRecipe}</button>
               </form>
-              <h3>{t.production}</h3>
-              <ul>
-                {productions.map((production) => (
-                  <li key={production.id}>{production.product_name} - {t.actualYield}: {production.actual_yield_milli / 1000} - {t.waste}: {production.waste_milli / 1000} - HPP: {production.unit_cost_minor}</li>
-                ))}
-              </ul>
+              <h3 style={{ marginTop: 24 }}>{t.production}</h3>
+              {productions.length === 0 ? (
+                <div className="empty"><strong>{t.noDataYet}</strong>{t.production}</div>
+              ) : (
+                <div className="table-wrap"><table className="data">
+                  <thead><tr><th>{t.product}</th><th className="num">{t.actualYield}</th><th className="num">{t.waste}</th><th className="num">HPP</th></tr></thead>
+                  <tbody>
+                    {productions.map((production) => (
+                      <tr key={production.id}><td>{production.product_name}</td><td className="num">{production.actual_yield_milli / 1000}</td><td className="num">{production.waste_milli / 1000}</td><td className="num">{money(production.unit_cost_minor)}</td></tr>
+                    ))}
+                  </tbody>
+                </table></div>
+              )}
               <form onSubmit={onRunProduction} className="form">
                 <div className="field">
                   <label htmlFor="production-recipe">{t.recipes}</label>
@@ -1127,10 +1294,10 @@ export default function HomePage() {
                 <button className="button" type="submit">{t.recordWaste}</button>
               </form>
               <h3>{t.opname}</h3>
-              <button className="button" type="button" onClick={onCreateOpname}>{t.createOpname}</button>
+              <button className="button secondary" type="button" onClick={onCreateOpname}>{t.createOpname}</button>
               {opnameSessions.map((session) => (
                 <div key={session.id} className="panel">
-                  <p>{session.status} - {t.variance}: {session.variance_value_minor}</p>
+                  <p><span className="badge">{session.status}</span> {t.variance}: {money(session.variance_value_minor)}</p>
                   <ul>
                     {session.items.map((item) => (
                       <li key={item.id}>
@@ -1152,7 +1319,7 @@ export default function HomePage() {
                   {session.status === "counting" ? (
                     <>
                       <button className="button" type="button" onClick={() => onSaveCounts(session)}>{t.save}</button>
-                      <button className="button" type="button" onClick={() => onTransitionOpname(session, "submit")}>{t.submit}</button>
+                      <button className="button secondary" type="button" onClick={() => onTransitionOpname(session, "submit")}>{t.submit}</button>
                     </>
                   ) : null}
                   {session.status === "submitted" ? (
@@ -1168,8 +1335,7 @@ export default function HomePage() {
 
 
           {view === "reports" && website ? (
-            <section className="section panel">
-              <h2>{t.reports}</h2>
+            <section className="panel">
               <form
                 className="form"
                 onSubmit={async (event) => {
@@ -1191,7 +1357,7 @@ export default function HomePage() {
                 </div>
                 <button className="button" type="submit">{t.apply}</button>
                 <button
-                  className="button"
+                  className="button secondary"
                   type="button"
                   onClick={async () => {
                     const response = await fetch(salesReportCsvUrl(website.id, reportRange.from, reportRange.to), {
@@ -1210,15 +1376,15 @@ export default function HomePage() {
                 </button>
               </form>
               {dashboard ? (
-                <dl className="meta-grid">
-                  <div className="meta-item"><dt>{t.netRevenue}</dt><dd>{dashboard.sales.net_revenue_minor}</dd></div>
-                  <div className="meta-item"><dt>{t.grossProfit}</dt><dd>{dashboard.sales.gross_profit_minor}</dd></div>
-                  <div className="meta-item"><dt>{t.operatingExpenses}</dt><dd>{dashboard.profit_loss.operating_expense_minor}</dd></div>
-                  <div className="meta-item"><dt>{t.netProfit}</dt><dd>{dashboard.profit_loss.net_profit_minor}</dd></div>
-                  <div className="meta-item"><dt>{t.cashBalance}</dt><dd>{dashboard.cash_balance_minor}</dd></div>
-                  <div className="meta-item"><dt>{t.receivablesPayables}</dt><dd>{dashboard.receivables_minor} / {dashboard.payables_minor}</dd></div>
-                  <div className="meta-item"><dt>{t.stock}</dt><dd>{dashboard.inventory_value_minor}</dd></div>
-                  <div className="meta-item"><dt>{t.shift}</dt><dd>{dashboard.open_shifts}</dd></div>
+                <dl className="kpi-grid">
+                  <div className="kpi"><dt>{t.netRevenue}</dt><dd>{money(dashboard.sales.net_revenue_minor)}</dd></div>
+                  <div className="kpi"><dt>{t.grossProfit}</dt><dd>{money(dashboard.sales.gross_profit_minor)}</dd></div>
+                  <div className="kpi"><dt>{t.operatingExpenses}</dt><dd>{money(dashboard.profit_loss.operating_expense_minor)}</dd></div>
+                  <div className="kpi"><dt>{t.netProfit}</dt><dd>{money(dashboard.profit_loss.net_profit_minor)}</dd></div>
+                  <div className="kpi"><dt>{t.cashBalance}</dt><dd>{money(dashboard.cash_balance_minor)}</dd></div>
+                  <div className="kpi"><dt>{t.receivablesPayables}</dt><dd>{money(dashboard.receivables_minor)} / {money(dashboard.payables_minor)}</dd></div>
+                  <div className="kpi"><dt>{t.stock}</dt><dd>{money(dashboard.inventory_value_minor)}</dd></div>
+                  <div className="kpi"><dt>{t.shift}</dt><dd>{dashboard.open_shifts}</dd></div>
                 </dl>
               ) : (
                 <p className="muted">{t.ownerOnly}</p>
@@ -1237,7 +1403,7 @@ export default function HomePage() {
                 </div>
                 <div className="field">
                   <label htmlFor="expense-amount">{t.amount}</label>
-                  <input id="expense-amount" type="number" min="1" value={expenseForm.amount} onChange={(event) => setExpenseForm({ ...expenseForm, amount: event.target.value })} required />
+                  <input id="expense-amount" type="number" min="1" value={rupiahInput(expenseForm.amount)} onChange={(event) => setExpenseForm({ ...expenseForm, amount: toMinor(event.target.value) })} required />
                 </div>
                 <div className="field">
                   <label htmlFor="expense-note">{t.note}</label>
@@ -1249,7 +1415,7 @@ export default function HomePage() {
               <ul>
                 {receivables.map((receivable) => (
                   <li key={receivable.id}>
-                    {receivable.customer_name} - {t.remaining}: {receivable.remaining_minor} - {receivable.status}
+                    {receivable.customer_name} - {t.remaining}: {money(receivable.remaining_minor)} - {receivable.status}
                     {receivable.due_date ? ` - ${t.dueDate}: ${receivable.due_date}` : ""}
                     {receivable.remaining_minor > 0 ? (
                       <>
@@ -1257,88 +1423,92 @@ export default function HomePage() {
                           type="number"
                           min="1"
                           aria-label={`${t.pay} ${receivable.customer_name}`}
-                          value={receivablePay[receivable.id] ?? ""}
-                          onChange={(event) => setReceivablePay({ ...receivablePay, [receivable.id]: event.target.value })}
+                          value={rupiahInput(receivablePay[receivable.id] ?? "0")}
+                          onChange={(event) => setReceivablePay({ ...receivablePay, [receivable.id]: toMinor(event.target.value) })}
                         />
-                        <button className="button" type="button" onClick={() => onPayReceivable(receivable)}>{t.pay}</button>
+                        <button className="button secondary" type="button" onClick={() => onPayReceivable(receivable)}>{t.pay}</button>
                       </>
                     ) : null}
                   </li>
                 ))}
                 {payables.map((payable) => (
-                  <li key={payable.purchase_id}>{payable.supplier_name} ({payable.number}) - {t.remaining}: {payable.remaining_minor}</li>
+                  <li key={payable.purchase_id}>{payable.supplier_name} ({payable.number}) - {t.remaining}: {money(payable.remaining_minor)}</li>
                 ))}
               </ul>
             </section>
           ) : null}
 
           {view === "sync" && website ? (
-            <section className="section panel">
-              <h2>{t.sync}</h2>
-              <p className="muted">
-                {online ? t.onlineLabel : t.offlineLabel} - {t.queuedOperations}: {offlineQueue.length}
-                {syncInfo ? ` - ${t.conflicts}: ${syncInfo.counts.conflict ?? 0}` : ""}
-              </p>
-              <button className="button" type="button" onClick={onSyncNow}>{t.syncNow}</button>
-              <h3>{t.queuedOperations}</h3>
-              <ul>
-                {offlineQueue.map((operation) => (
-                  <li key={operation.client_operation_id}>{operation.type} - {operation.client_operation_id}</li>
-                ))}
-              </ul>
-              <h3>{t.conflicts}</h3>
-              <ul>
-                {(syncInfo?.conflicts ?? []).map((operation) => (
-                  <li key={operation.id}>
-                    {operation.type} - {operation.reason}
-                    <button
-                      className="button"
-                      type="button"
-                      onClick={async () => {
-                        await resolveSyncOperation(website.id, operation.id, "retry", accessToken);
-                        await reloadSync();
-                      }}
-                    >
-                      {t.retry}
-                    </button>
-                    <button
-                      className="button"
-                      type="button"
-                      onClick={async () => {
-                        await resolveSyncOperation(website.id, operation.id, "discard", accessToken);
-                        await reloadSync();
-                      }}
-                    >
-                      {t.discard}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              <h3>{t.devices}</h3>
-              <ul>
-                {(syncInfo?.devices ?? []).map((device) => (
-                  <li key={device.id}>
-                    {device.name} ({device.platform}) - {device.last_seen_at}
-                    {device.revoked_at ? ` - ${t.discard}` : (
-                      <button
-                        className="button"
-                        type="button"
-                        onClick={async () => {
-                          await revokeDevice(website.id, device.id, accessToken);
-                          await reloadSync();
-                        }}
-                      >
-                        {t.discard}
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
+            <div className="stack">
+              <dl className="kpi-grid">
+                <div className="kpi"><dt>{t.connection}</dt><dd>{online ? t.onlineLabel : t.offlineLabel}</dd></div>
+                <div className="kpi"><dt>{t.queuedOperations}</dt><dd>{offlineQueue.length}</dd></div>
+                <div className="kpi"><dt>{t.conflicts}</dt><dd>{syncInfo?.counts.conflict ?? 0}</dd></div>
+                <div className="kpi"><dt>{t.devices}</dt><dd>{syncInfo?.devices.length ?? 0}</dd></div>
+              </dl>
+              <section className="panel">
+                <div className="shift-bar" style={{ marginBottom: 0 }}>
+                  <p>{offlineQueue.length === 0 && (syncInfo?.counts.conflict ?? 0) === 0 ? t.allSynced : `${t.queuedOperations}: ${offlineQueue.length}`}</p>
+                  <button className="button" type="button" onClick={onSyncNow}>{t.syncNow}</button>
+                </div>
+              </section>
+              <div className="grid-2">
+                <section className="panel">
+                  <h2>{t.queuedOperations}</h2>
+                  {offlineQueue.length === 0 ? (
+                    <div className="empty"><strong>{t.allSynced}</strong></div>
+                  ) : (
+                    <div className="table-wrap"><table className="data">
+                      <thead><tr><th>{t.item}</th><th>ID</th></tr></thead>
+                      <tbody>{offlineQueue.map((operation) => (
+                        <tr key={operation.client_operation_id}><td>{operation.type}</td><td className="caption">{operation.client_operation_id}</td></tr>
+                      ))}</tbody>
+                    </table></div>
+                  )}
+                  <h2 style={{ marginTop: 24 }}>{t.conflicts}</h2>
+                  {(syncInfo?.conflicts ?? []).length === 0 ? (
+                    <div className="empty"><strong>{t.noDataYet}</strong>{t.conflicts}</div>
+                  ) : (
+                    <div className="table-wrap"><table className="data">
+                      <thead><tr><th>{t.item}</th><th>{t.reason}</th><th>{t.actions}</th></tr></thead>
+                      <tbody>{(syncInfo?.conflicts ?? []).map((operation) => (
+                        <tr key={operation.id}>
+                          <td>{operation.type}</td>
+                          <td><span className="badge warn">{operation.reason}</span></td>
+                          <td><div className="button-row">
+                            <button className="button secondary" type="button" onClick={async () => { await resolveSyncOperation(website.id, operation.id, "retry", accessToken); await reloadSync(); }}>{t.retry}</button>
+                            <button className="button danger" type="button" onClick={async () => { await resolveSyncOperation(website.id, operation.id, "discard", accessToken); await reloadSync(); }}>{t.discard}</button>
+                          </div></td>
+                        </tr>
+                      ))}</tbody>
+                    </table></div>
+                  )}
+                </section>
+                <section className="panel">
+                  <h2>{t.devices}</h2>
+                  {(syncInfo?.devices ?? []).length === 0 ? (
+                    <div className="empty"><strong>{t.noDataYet}</strong>{t.devices}</div>
+                  ) : (
+                    <div className="table-wrap"><table className="data">
+                      <thead><tr><th>{t.name}</th><th>{t.lastSync}</th><th>{t.actions}</th></tr></thead>
+                      <tbody>{(syncInfo?.devices ?? []).map((device) => (
+                        <tr key={device.id}>
+                          <td>{device.name} <span className="caption">({device.platform})</span></td>
+                          <td>{device.last_seen_at}</td>
+                          <td>{device.revoked_at ? <span className="badge danger">{t.discard}</span> : (
+                            <button className="button danger" type="button" onClick={async () => { await revokeDevice(website.id, device.id, accessToken); await reloadSync(); }}>{t.discard}</button>
+                          )}</td>
+                        </tr>
+                      ))}</tbody>
+                    </table></div>
+                  )}
+                </section>
+              </div>
+            </div>
           ) : null}
 
           {view === "brand" && website ? (
-            <section className="section panel">
+            <section className="panel">
               <h2>{t.activeWebsite}: {website.name}</h2>
               <form
                 className="form"
@@ -1361,12 +1531,13 @@ export default function HomePage() {
                   <label htmlFor="website-slug">{t.websiteSlug}</label>
                   <input id="website-slug" value={websiteForm.slug} onChange={(event) => setWebsiteForm({ ...websiteForm, slug: event.target.value })} required />
                 </div>
-                <label>
+                <label className="check-field">
                   <input type="checkbox" checked={websiteForm.copyMasterData} onChange={(event) => setWebsiteForm({ ...websiteForm, copyMasterData: event.target.checked })} /> {t.copyMasterData}
                 </label>
+                <div className="button-row">
                 <button className="button" type="submit">{t.createWebsite}</button>
                 <button
-                  className="button"
+                  className="button secondary"
                   type="button"
                   onClick={async () => {
                     try {
@@ -1380,10 +1551,11 @@ export default function HomePage() {
                 >
                   {t.duplicateWebsite}
                 </button>
+                </div>
               </form>
-              <div className="form">
+              <div className="button-row" style={{ marginTop: 18 }}>
                 <button
-                  className="button"
+                  className="button secondary"
                   type="button"
                   onClick={async () => {
                     const config = await exportConfig(website.id, accessToken);
@@ -1398,7 +1570,7 @@ export default function HomePage() {
                 >
                   {t.exportConfig}
                 </button>
-                <label className="button">
+                <label className="button secondary">
                   {t.importConfig}
                   <input
                     type="file"
@@ -1418,7 +1590,7 @@ export default function HomePage() {
                   />
                 </label>
                 <button
-                  className="button"
+                  className="button danger"
                   type="button"
                   onClick={async () => {
                     await setWebsiteArchived(website.id, website.active !== false, accessToken);
@@ -1428,7 +1600,7 @@ export default function HomePage() {
                   {website.active === false ? t.unarchiveWebsite : t.archiveWebsite}
                 </button>
                 <button
-                  className="button"
+                  className="button secondary"
                   type="button"
                   onClick={async () => setConsolidated(await consolidatedReport(accessToken))}
                 >
@@ -1439,17 +1611,17 @@ export default function HomePage() {
                 <ul>
                   {consolidated.websites.map((item) => (
                     <li key={item.website_id}>
-                      {item.name} ({item.slug}) - {item.transactions} - {item.net_revenue_minor} - {item.net_profit_minor}
+                      {item.name} ({item.slug}) - {item.transactions} - {money(item.net_revenue_minor)} - {money(item.net_profit_minor)}
                     </li>
                   ))}
-                  <li>{t.consolidated}: {consolidated.totals.transactions} - {consolidated.totals.net_revenue_minor} - {consolidated.totals.net_profit_minor}</li>
+                  <li>{t.consolidated}: {consolidated.totals.transactions} - {money(consolidated.totals.net_revenue_minor)} - {money(consolidated.totals.net_profit_minor)}</li>
                 </ul>
               ) : null}
             </section>
           ) : null}
           {view === "brand" && website && brand ? (
-            <section className="section panel">
-              <h2>{t.brandWebsite}</h2>
+            <div className="grid-2" style={{ marginTop: 22 }}>
+            <section className="panel">
               <form onSubmit={onSaveBrand} className="form">
                 <div className="field">
                   <label htmlFor="brand-name">{t.name}</label>
@@ -1475,123 +1647,214 @@ export default function HomePage() {
                   <label htmlFor="brand-receipt-footer">{t.receiptFooter}</label>
                   <input id="brand-receipt-footer" value={brand.receipt_footer} onChange={(event) => setBrand({ ...brand, receipt_footer: event.target.value })} />
                 </div>
-                <button className="button" type="submit">{t.save}</button>
+                <div className="button-row">
+                  <button className="button" type="submit">{t.save}</button>
+                </div>
               </form>
             </section>
+            <section className="panel brand-preview">
+              <h2>{t.brandPreview}</h2>
+              <div className="preview-head">
+                <span className="brand-mark" style={{ background: brand.accent_color }}>{brand.initials}</span>
+                <div>
+                  <div className="brand-name">{brand.name}</div>
+                  <div className="brand-domain">{brand.tagline}</div>
+                </div>
+              </div>
+              <div className="receipt">
+                <strong>{brand.receipt_header || brand.name}</strong>
+                <span className="caption">{website.name}</span>
+                <div className="totals">
+                  <div className="row grand"><span>{t.salesTotal}</span><span>{money(1000000)}</span></div>
+                </div>
+                {brand.receipt_footer ? <span className="caption">{brand.receipt_footer}</span> : null}
+              </div>
+            </section>
+            </div>
           ) : null}
 
           {view === "settings" && website && settings ? (
-            <section className="section panel">
-              <h2>{t.settings}</h2>
-              <form onSubmit={onSaveSettings} className="form">
-                <div className="field">
-                  <label htmlFor="tax-enabled">{t.taxEnabled}</label>
-                  <input id="tax-enabled" type="checkbox" checked={settings.tax_enabled} onChange={(event) => setSettings({ ...settings, tax_enabled: event.target.checked })} />
-                </div>
-                <div className="field">
-                  <label htmlFor="tax-rate">{t.taxRate}</label>
-                  <input id="tax-rate" type="number" min={0} max={10000} value={settings.tax_rate_bps} onChange={(event) => setSettings({ ...settings, tax_rate_bps: Number(event.target.value) })} />
-                </div>
-                <div className="field">
-                  <label htmlFor="negative-stock">{t.allowNegativeStock}</label>
-                  <input id="negative-stock" type="checkbox" checked={settings.allow_negative_stock} onChange={(event) => setSettings({ ...settings, allow_negative_stock: event.target.checked })} />
-                </div>
-                <div className="field">
-                  <label htmlFor="require-shift">{t.requireShift}</label>
-                  <input id="require-shift" type="checkbox" checked={settings.require_shift} onChange={(event) => setSettings({ ...settings, require_shift: event.target.checked })} />
-                </div>
-                <div className="field">
-                  <label htmlFor="low-stock">{t.lowStockThreshold}</label>
-                  <input id="low-stock" type="number" min={0} value={settings.low_stock_threshold} onChange={(event) => setSettings({ ...settings, low_stock_threshold: Number(event.target.value) })} />
-                </div>
-                <button className="button" type="submit">{t.save}</button>
-              </form>
-              <h3>{t.paymentMethods}</h3>
-              <ul>
-                {payments.map((method) => (
-                  <li key={method.id}>{method.name} ({method.kind}){method.active ? "" : ` - ${t.active}: 0`}</li>
-                ))}
-              </ul>
-              <form onSubmit={onAddPayment} className="form">
-                <div className="field">
-                  <label htmlFor="payment-name">{t.name}</label>
-                  <input id="payment-name" value={newPayment.name} onChange={(event) => setNewPayment({ ...newPayment, name: event.target.value })} required />
-                </div>
-                <div className="field">
-                  <label htmlFor="payment-kind">{t.paymentMethods}</label>
-                  <select id="payment-kind" value={newPayment.kind} onChange={(event) => setNewPayment({ ...newPayment, kind: event.target.value })}>
-                    <option value="cash">cash</option>
-                    <option value="card">card</option>
-                    <option value="transfer">transfer</option>
-                    <option value="ewallet">ewallet</option>
-                    <option value="qris">qris</option>
-                    <option value="other">other</option>
-                  </select>
-                </div>
-                <button className="button" type="submit">{t.addPaymentMethod}</button>
-              </form>
-            </section>
+            <div className="grid-2">
+              <section className="panel">
+                  <form onSubmit={onSaveSettings} className="form">
+                  <label className="check-field">
+                    <input type="checkbox" checked={settings.tax_enabled} onChange={(event) => setSettings({ ...settings, tax_enabled: event.target.checked })} />
+                    {t.taxEnabled}
+                  </label>
+                  <div className="field">
+                    <label htmlFor="tax-rate">{t.taxRate}</label>
+                    <input id="tax-rate" type="number" min={0} max={100} step="0.01" disabled={!settings.tax_enabled} value={settings.tax_rate_bps / 100} onChange={(event) => setSettings({ ...settings, tax_rate_bps: Math.round(Number(event.target.value) * 100) })} />
+                  </div>
+                  <label className="check-field">
+                    <input type="checkbox" checked={settings.allow_negative_stock} onChange={(event) => setSettings({ ...settings, allow_negative_stock: event.target.checked })} />
+                    {t.allowNegativeStock}
+                  </label>
+                  <label className="check-field">
+                    <input type="checkbox" checked={settings.require_shift} onChange={(event) => setSettings({ ...settings, require_shift: event.target.checked })} />
+                    {t.requireShift}
+                  </label>
+                  <div className="field">
+                    <label htmlFor="low-stock">{t.lowStockThreshold}</label>
+                    <input id="low-stock" type="number" min={0} value={settings.low_stock_threshold} onChange={(event) => setSettings({ ...settings, low_stock_threshold: Number(event.target.value) })} />
+                  </div>
+                  <div className="button-row">
+                    <button className="button" type="submit">{t.save}</button>
+                  </div>
+                </form>
+              </section>
+              <section className="panel">
+                <h2>{t.paymentMethods}</h2>
+                {payments.length === 0 ? (
+                  <div className="empty"><strong>{t.noDataYet}</strong>{t.paymentMethods}</div>
+                ) : (
+                  <div className="table-wrap"><table className="data">
+                    <thead><tr><th>{t.name}</th><th>{t.status}</th></tr></thead>
+                    <tbody>{payments.map((method) => (
+                      <tr key={method.id}><td>{method.name}</td><td>{method.active ? <span className="badge ok">{t.active}</span> : <span className="badge">{t.discard}</span>}</td></tr>
+                    ))}</tbody>
+                  </table></div>
+                )}
+                <h3 style={{ marginTop: 24 }}>{t.addPaymentMethod}</h3>
+                <form onSubmit={onAddPayment} className="form">
+                  <div className="form-grid">
+                    <div className="field">
+                      <label htmlFor="payment-name">{t.name}</label>
+                      <input id="payment-name" value={newPayment.name} onChange={(event) => setNewPayment({ ...newPayment, name: event.target.value })} required />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="payment-kind">{t.paymentMethods}</label>
+                      <select id="payment-kind" value={newPayment.kind} onChange={(event) => setNewPayment({ ...newPayment, kind: event.target.value })}>
+                        <option value="cash">Cash</option>
+                        <option value="card">Card</option>
+                        <option value="transfer">Transfer</option>
+                        <option value="ewallet">E-wallet</option>
+                        <option value="qris">QRIS</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="button-row">
+                    <button className="button secondary" type="submit">{t.addPaymentMethod}</button>
+                  </div>
+                </form>
+              </section>
+            </div>
           ) : null}
 
           {view === "users" && website ? (
-            <section className="section panel">
-              <h2>{t.users}</h2>
-              {usersForbidden ? <p className="muted">{t.ownerOnly}</p> : null}
-              <ul>
-                {users.map((user) => (
-                  <li key={user.id}>{user.name} ({user.email}) - {user.role}{user.active ? "" : ` - ${t.active}: 0`}</li>
-                ))}
-              </ul>
+            <div className="grid-2">
+              <section className="panel">
+                  {usersForbidden ? <div className="empty"><strong>{t.ownerOnly}</strong></div> : null}
+                {!usersForbidden && users.length === 0 ? (
+                  <div className="empty"><strong>{t.noDataYet}</strong>{t.users}</div>
+                ) : null}
+                {users.length > 0 ? (
+                  <div className="table-wrap"><table className="data">
+                    <thead><tr><th>{t.name}</th><th>{t.email}</th><th>{t.role}</th><th>{t.status}</th></tr></thead>
+                    <tbody>{users.map((user) => (
+                      <tr key={user.id}>
+                        <td>{user.name}</td><td>{user.email}</td>
+                        <td><span className="badge">{user.role === "owner" ? t.owner : user.role === "warehouse_admin" ? t.warehouseAdmin : t.cashier}</span></td>
+                        <td>{user.active ? <span className="badge ok">{t.active}</span> : <span className="badge danger">{t.discard}</span>}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table></div>
+                ) : null}
+              </section>
               {!usersForbidden ? (
-                <form onSubmit={onAddUser} className="form">
-                  <div className="field">
-                    <label htmlFor="new-user-name">{t.name}</label>
-                    <input id="new-user-name" value={newUser.name} onChange={(event) => setNewUser({ ...newUser, name: event.target.value })} required />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="new-user-email">{t.email}</label>
-                    <input id="new-user-email" type="email" value={newUser.email} onChange={(event) => setNewUser({ ...newUser, email: event.target.value })} required />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="new-user-password">{t.initialPassword}</label>
-                    <input id="new-user-password" type="password" minLength={8} value={newUser.password} onChange={(event) => setNewUser({ ...newUser, password: event.target.value })} required />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="new-user-role">{t.role}</label>
-                    <select id="new-user-role" value={newUser.role} onChange={(event) => setNewUser({ ...newUser, role: event.target.value as WebsiteUser["role"] })}>
-                      <option value="owner">{t.owner}</option>
-                      <option value="warehouse_admin">{t.warehouseAdmin}</option>
-                      <option value="cashier">{t.cashier}</option>
-                    </select>
-                  </div>
-                  <button className="button" type="submit">{t.addUser}</button>
-                </form>
+                <section className="panel">
+                  <h2>{t.addUserTitle}</h2>
+                  <form onSubmit={onAddUser} className="form">
+                    <div className="field">
+                      <label htmlFor="new-user-name">{t.name}</label>
+                      <input id="new-user-name" value={newUser.name} onChange={(event) => setNewUser({ ...newUser, name: event.target.value })} required />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="new-user-email">{t.email}</label>
+                      <input id="new-user-email" type="email" value={newUser.email} onChange={(event) => setNewUser({ ...newUser, email: event.target.value })} required />
+                    </div>
+                    <div className="form-grid">
+                      <div className="field">
+                        <label htmlFor="new-user-password">{t.initialPassword}</label>
+                        <input id="new-user-password" type="password" minLength={8} value={newUser.password} onChange={(event) => setNewUser({ ...newUser, password: event.target.value })} required />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="new-user-role">{t.role}</label>
+                        <select id="new-user-role" value={newUser.role} onChange={(event) => setNewUser({ ...newUser, role: event.target.value as WebsiteUser["role"] })}>
+                          <option value="owner">{t.owner}</option>
+                          <option value="warehouse_admin">{t.warehouseAdmin}</option>
+                          <option value="cashier">{t.cashier}</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="button-row">
+                      <button className="button" type="submit">{t.addUser}</button>
+                    </div>
+                  </form>
+                </section>
               ) : null}
-            </section>
+            </div>
           ) : null}
 
           {view === "master" ? (
-          <section className="section">
-            <h2>{t.masterData}</h2>
-            <div className="page-grid">
-              {resources.map((resource) => (
-                <article key={resource} className="card page-card">
-                  <h3>{labels[resource]}</h3>
-                  <p className="muted">{t.foundation}</p>
-                  <div className="page-card-meta">
-                    <span>{t.masterData}</span>
-                    <strong>{counts[resource] ?? 0}</strong>
-                  </div>
-                </article>
-              ))}
+            <div className="stack">
+              <div className="page-grid">
+                {resources.map((resource) => (
+                  <article key={resource} className="card page-card">
+                    <h3>{labels[resource]}</h3>
+                    <div className="page-card-meta">
+                      <span className="muted">{t.masterData}</span>
+                      <strong>{counts[resource] ?? 0}</strong>
+                    </div>
+                  </article>
+                ))}
+              </div>
+              <div className="grid-2">
+                <section className="panel">
+                  <h2>{t.products}</h2>
+                  {catalogItems.length === 0 ? (
+                    <div className="empty"><strong>{t.noDataYet}</strong>{t.products}</div>
+                  ) : (
+                    <div className="table-wrap"><table className="data">
+                      <thead><tr><th>{t.product}</th><th>SKU</th><th className="num">{t.price}</th><th className="num">{t.available}</th></tr></thead>
+                      <tbody>{catalogItems.map((item) => (
+                        <tr key={item.product_id}><td>{item.name}</td><td>{item.sku}</td><td className="num">{money(item.price_minor)}</td><td className="num">{item.track_stock ? item.available_milli / 1000 : "-"}</td></tr>
+                      ))}</tbody>
+                    </table></div>
+                  )}
+                </section>
+                <section className="panel">
+                  <h2>{t.rawMaterials}</h2>
+                  {catalog.filter((item) => item.itemType === "raw_material").length === 0 ? (
+                    <div className="empty"><strong>{t.noDataYet}</strong>{t.rawMaterials}</div>
+                  ) : (
+                    <div className="table-wrap"><table className="data">
+                      <thead><tr><th>{t.item}</th></tr></thead>
+                      <tbody>{catalog.filter((item) => item.itemType === "raw_material").map((item) => (
+                        <tr key={item.id}><td>{item.name}</td></tr>
+                      ))}</tbody>
+                    </table></div>
+                  )}
+                  <h2 style={{ marginTop: 24 }}>{t.suppliers}</h2>
+                  {suppliers.length === 0 ? (
+                    <div className="empty"><strong>{t.noDataYet}</strong>{t.suppliers}</div>
+                  ) : (
+                    <div className="table-wrap"><table className="data">
+                      <thead><tr><th>{t.supplier}</th></tr></thead>
+                      <tbody>{suppliers.map((supplier) => (
+                        <tr key={supplier.id}><td>{supplier.name}</td></tr>
+                      ))}</tbody>
+                    </table></div>
+                  )}
+                </section>
+              </div>
             </div>
-          </section>
           ) : null}
         </main>
 
         <footer className="footer">
-          <span>{preset.name}</span>
-          <span className="muted">{preset.domain}</span>
+          <span>{brand?.name ?? preset.name}</span>
+          <span>{website?.name ?? ""}</span>
         </footer>
       </div>
 

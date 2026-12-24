@@ -624,3 +624,5 @@ Bagian berikut boleh kosong, dummy, atau TBD pada template dan diisi saat dipaka
 - Cashiers keep selling when the network drops: checkouts queue on the device with the prices they saw and sync exactly once when connectivity returns. Price or stock changes surface as conflicts for a human decision instead of being overwritten, and owners can revoke a device.
 
 - One owner can run several websites safely: switch the active store with a clear selector, create or duplicate a store from an existing template without copying its transactions or stock, export and import configuration, archive a store, read its audit log, and see a consolidated report across only their own stores.
+
+- The web interface follows the clean and spacious design direction the maintainer chose from three visual variants: clear hierarchy, product grid with cart panel at the register, tables with status badges for operational data, Rupiah formatting, percent tax, and explicit loading, empty, and conflict states on every page.
