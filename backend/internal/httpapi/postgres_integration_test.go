@@ -319,4 +319,38 @@ func TestPostgresFoundationFlow(t *testing.T) {
 		`{"period":"`+period+`"}`); rec.Code != http.StatusOK {
 		t.Fatalf("reopen period status = %d, body = %s", rec.Code, rec.Body.String())
 	}
+	// Offline sync against PostgreSQL: register a device, accept one
+	// offline checkout, and replay it without a duplicate sale.
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/shifts", owner.AccessToken, `{"opening_cash_minor":0}`); rec.Code != http.StatusCreated {
+		t.Fatalf("owner shift status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	deviceRec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/devices", owner.AccessToken,
+		`{"name":"Tablet","platform":"android","client_device_id":"pg-tablet-1"}`)
+	if deviceRec.Code != http.StatusCreated {
+		t.Fatalf("register device status = %d, body = %s", deviceRec.Code, deviceRec.Body.String())
+	}
+	var device struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(deviceRec.Body.Bytes(), &device); err != nil {
+		t.Fatal(err)
+	}
+	batch := `{"device_id":"` + device.ID + `","operations":[{"client_operation_id":"pg-op-1","type":"sale_checkout","payload":{"items":[{"product_id":"` + products.Data[0].ID + `","quantity_milli":1000}],"payments":[{"payment_method_id":"` + methods.Data[0].ID + `","amount_minor":1110000,"tendered_minor":1110000}]}}]}`
+	for attempt := 0; attempt < 2; attempt++ {
+		syncRec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/sync/batch", owner.AccessToken, batch)
+		if syncRec.Code != http.StatusOK {
+			t.Fatalf("sync batch status = %d, body = %s", syncRec.Code, syncRec.Body.String())
+		}
+		var result struct {
+			Data []struct {
+				Status string `json:"status"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(syncRec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Data) != 1 || result.Data[0].Status != "accepted" {
+			t.Fatalf("sync result = %+v", result.Data)
+		}
+	}
 }

@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 type Role string
 
@@ -608,4 +611,31 @@ type PeriodClose struct {
 	ClosedAt   time.Time  `json:"closed_at"`
 	ReopenedAt *time.Time `json:"reopened_at,omitempty"`
 	Closed     bool       `json:"closed"`
+}
+
+type Device struct {
+	ID             string     `json:"id"`
+	WebsiteID      string     `json:"website_id"`
+	UserID         string     `json:"user_id,omitempty"`
+	Name           string     `json:"name"`
+	Platform       string     `json:"platform"`
+	ClientDeviceID string     `json:"client_device_id"`
+	RevokedAt      *time.Time `json:"revoked_at,omitempty"`
+	LastSeenAt     time.Time  `json:"last_seen_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+}
+
+type SyncOperation struct {
+	ID                string          `json:"id"`
+	WebsiteID         string          `json:"website_id"`
+	DeviceID          string          `json:"device_id,omitempty"`
+	UserID            string          `json:"user_id,omitempty"`
+	ClientOperationID string          `json:"client_operation_id"`
+	Type              string          `json:"type"`
+	Payload           json.RawMessage `json:"payload,omitempty"`
+	Status            string          `json:"status"`
+	Reason            string          `json:"reason,omitempty"`
+	ResultID          string          `json:"result_id,omitempty"`
+	CreatedAt         time.Time       `json:"created_at"`
+	UpdatedAt         time.Time       `json:"updated_at"`
 }

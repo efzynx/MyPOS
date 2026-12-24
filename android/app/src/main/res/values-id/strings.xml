@@ -24,4 +24,10 @@
     <string name="error">Terjadi kesalahan</string>
     <string name="offline">Kamu tampaknya sedang offline</string>
     <string name="forbidden">Peran ini tidak dapat membuka area ini</string>
+    <string name="sync_title">Sinkronisasi offline</string>
+    <string name="sync_queued">Antrean operasi</string>
+    <string name="sync_now">Sinkronkan sekarang</string>
+    <string name="sync_conflicts">Konflik</string>
+    <string name="sync_online">Online</string>
+    <string name="sync_offline">Offline</string>
 </resources>

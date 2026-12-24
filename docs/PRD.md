@@ -620,3 +620,5 @@ Bagian berikut boleh kosong, dummy, atau TBD pada template dan diisi saat dipaka
 - The web experience starts on a dedicated login screen; the application shell and its menus appear only after sign-in, and each implemented module has its own page reachable from the sidebar.
 
 - Owners get reconciled sales, profit and loss, and cash flow reports plus a dashboard, receivables from credit sales with partial payments, payables from purchases, operating expenses, manual journals, a chart of accounts with trial balance, period closing, and CSV export. Sensitive reports are owner-only.
+
+- Cashiers keep selling when the network drops: checkouts queue on the device with the prices they saw and sync exactly once when connectivity returns. Price or stock changes surface as conflicts for a human decision instead of being overwritten, and owners can revoke a device.

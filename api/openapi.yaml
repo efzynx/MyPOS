@@ -1518,6 +1518,105 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/devices:
+    post:
+      summary: Register or refresh a device for this website
+      operationId: registerDevice
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name, client_device_id], properties: { name: { type: string }, platform: { type: string }, client_device_id: { type: string } } }
+      responses:
+        '201': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    get:
+      summary: List registered devices
+      operationId: listDevices
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/devices/{device_id}:
+    delete:
+      summary: Revoke a device, owner only
+      operationId: revokeDevice
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: device_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/sync/batch:
+    post:
+      summary: Apply a batch of offline operations exactly once; conflicts are reported, never overwritten
+      operationId: syncBatch
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [device_id, operations], properties: { device_id: { type: string }, operations: { type: array, items: { type: object, required: [client_operation_id, type, payload], properties: { client_operation_id: { type: string }, type: { type: string, enum: [sale_checkout] }, payload: { type: object } } } } } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/sync/status:
+    get:
+      summary: Sync counts, devices, recent operations, and conflicts
+      operationId: syncStatus
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/sync/operations/{operation_id}/resolve:
+    post:
+      summary: Retry or discard a conflicted sync operation
+      operationId: resolveSyncOperation
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: operation_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [action], properties: { action: { type: string, enum: [retry, discard] } } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     bearerAuth:

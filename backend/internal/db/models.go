@@ -52,6 +52,18 @@ type Category struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type Device struct {
+	ID             pgtype.UUID
+	WebsiteID      pgtype.UUID
+	UserID         pgtype.UUID
+	Name           string
+	Platform       string
+	ClientDeviceID string
+	RevokedAt      pgtype.Timestamptz
+	LastSeenAt     pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}
+
 type DocumentSequence struct {
 	WebsiteID    pgtype.UUID
 	DocumentType string
@@ -411,6 +423,21 @@ type Supplier struct {
 	Email     string
 	Active    bool
 	CreatedAt pgtype.Timestamptz
+}
+
+type SyncOperation struct {
+	ID                pgtype.UUID
+	WebsiteID         pgtype.UUID
+	DeviceID          pgtype.UUID
+	UserID            pgtype.UUID
+	ClientOperationID string
+	OperationType     string
+	Payload           []byte
+	Status            string
+	Reason            string
+	ResultID          string
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type Unit struct {

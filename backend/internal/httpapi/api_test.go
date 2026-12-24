@@ -1253,3 +1253,137 @@ func TestAccountingReportsFlow(t *testing.T) {
 		t.Fatalf("expense after reopen status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestOfflineSyncFlow(t *testing.T) {
+	handler := testHandler()
+	owner := login(t, handler, "owner@demo.mypos.local")
+	cashier := login(t, handler, "cashier@demo.mypos.local")
+
+	// Stock 5 products and open a cashier shift.
+	rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases", owner.AccessToken,
+		`{"supplier_id":"sup_demo","number":"PO-SYNC","items":[{"item_type":"product","item_id":"prd_demo","quantity_ordered_milli":5000,"unit_cost_minor":600000}]}`)
+	var purchase struct {
+		ID    string `json:"id"`
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &purchase); err != nil {
+		t.Fatal(err)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases/"+purchase.ID+"/receive", owner.AccessToken,
+		`{"idempotency_key":"sync-recv","items":[{"purchase_item_id":"`+purchase.Items[0].ID+`","quantity_milli":5000}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("receive status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/shifts", cashier.AccessToken, `{"opening_cash_minor":0}`); rec.Code != http.StatusCreated {
+		t.Fatalf("open shift status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// Register the cashier tablet.
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/devices", cashier.AccessToken,
+		`{"name":"Tablet kasir","platform":"android","client_device_id":"tablet-1"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("register device status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var device struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &device); err != nil {
+		t.Fatal(err)
+	}
+
+	batch := `{"device_id":"` + device.ID + `","operations":[
+		{"client_operation_id":"op-1","type":"sale_checkout","payload":{"items":[{"product_id":"prd_demo","quantity_milli":2000,"expected_unit_price_minor":1000000}],"payments":[{"payment_method_id":"pay_cash_demo","amount_minor":2000000,"tendered_minor":2000000}]}},
+		{"client_operation_id":"op-2","type":"sale_checkout","payload":{"items":[{"product_id":"prd_demo","quantity_milli":1000,"expected_unit_price_minor":900000}],"payments":[{"payment_method_id":"pay_cash_demo","amount_minor":900000,"tendered_minor":900000}]}},
+		{"client_operation_id":"op-3","type":"sale_checkout","payload":{"items":[{"product_id":"prd_demo","quantity_milli":9000}],"payments":[{"payment_method_id":"pay_cash_demo","amount_minor":9000000,"tendered_minor":9000000}]}}
+	]}`
+	type syncResult struct {
+		Data []struct {
+			ID                string `json:"id"`
+			ClientOperationID string `json:"client_operation_id"`
+			Status            string `json:"status"`
+			Reason            string `json:"reason"`
+			ResultID          string `json:"result_id"`
+		} `json:"data"`
+	}
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/sync/batch", cashier.AccessToken, batch)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sync batch status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var first syncResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &first); err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Data) != 3 || first.Data[0].Status != "accepted" || first.Data[0].ResultID == "" {
+		t.Fatalf("first sync = %+v", first.Data)
+	}
+	if first.Data[1].Status != "conflict" || first.Data[1].Reason != "price_changed" {
+		t.Fatalf("price conflict = %+v", first.Data[1])
+	}
+	if first.Data[2].Status != "conflict" || first.Data[2].Reason != "insufficient_stock" {
+		t.Fatalf("stock conflict = %+v", first.Data[2])
+	}
+
+	// Replaying the whole batch returns the same outcomes and does not
+	// sell twice: catalog stock stays at 3000 milli.
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/sync/batch", cashier.AccessToken, batch)
+	var replay syncResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &replay); err != nil {
+		t.Fatal(err)
+	}
+	if replay.Data[0].ResultID != first.Data[0].ResultID {
+		t.Fatalf("replay created a second sale: %+v vs %+v", replay.Data[0], first.Data[0])
+	}
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/catalog", cashier.AccessToken, "")
+	var catalog struct {
+		Data []struct {
+			AvailableMilli int64 `json:"available_milli"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Data) != 1 || catalog.Data[0].AvailableMilli != 3000 {
+		t.Fatalf("catalog after sync = %+v", catalog.Data)
+	}
+
+	// Resolve the price conflict by retrying at the current price: the
+	// payment no longer covers the total, so it stays a conflict; then
+	// discard it. Discard the stock conflict too.
+	priceOp := first.Data[1].ID
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/sync/operations/"+priceOp+"/resolve", owner.AccessToken, `{"action":"retry"}`)
+	var resolved struct {
+		Status string `json:"status"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resolved); err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Status != "conflict" {
+		t.Fatalf("retry with stale payment = %+v", resolved)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/sync/operations/"+priceOp+"/resolve", owner.AccessToken, `{"action":"discard"}`); rec.Code != http.StatusOK {
+		t.Fatalf("discard status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/sync/operations/"+first.Data[2].ID+"/resolve", owner.AccessToken, `{"action":"discard"}`); rec.Code != http.StatusOK {
+		t.Fatalf("discard stock conflict status = %d", rec.Code)
+	}
+
+	// Status counts and device revocation.
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/sync/status", owner.AccessToken, "")
+	var status struct {
+		Counts map[string]int `json:"counts"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.Counts["accepted"] != 1 || status.Counts["discarded"] != 2 || status.Counts["conflict"] != 0 {
+		t.Fatalf("sync counts = %+v", status.Counts)
+	}
+	if rec := request(handler, http.MethodDelete, "/api/v1/websites/web_demo/devices/"+device.ID, owner.AccessToken, ""); rec.Code != http.StatusOK {
+		t.Fatalf("revoke device status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/sync/batch", cashier.AccessToken, batch); rec.Code != http.StatusForbidden {
+		t.Fatalf("sync from revoked device status = %d, want 403", rec.Code)
+	}
+}

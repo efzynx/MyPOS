@@ -576,3 +576,71 @@ export function recordExpense(
     body: JSON.stringify(payload),
   });
 }
+
+export type Device = {
+  id: string;
+  name: string;
+  platform: string;
+  client_device_id: string;
+  revoked_at?: string;
+  last_seen_at: string;
+};
+
+export type SyncOperation = {
+  id: string;
+  client_operation_id: string;
+  type: string;
+  status: string;
+  reason?: string;
+  result_id?: string;
+  created_at: string;
+};
+
+export type SyncStatus = {
+  counts: Record<string, number>;
+  devices: Device[];
+  operations: SyncOperation[];
+  conflicts: SyncOperation[];
+};
+
+export function registerDevice(websiteId: string, name: string, clientDeviceId: string, accessToken: string) {
+  return request<Device>(`/api/v1/websites/${websiteId}/devices`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ name, platform: "web", client_device_id: clientDeviceId }),
+  });
+}
+
+export function revokeDevice(websiteId: string, deviceId: string, accessToken: string) {
+  return request<Device>(`/api/v1/websites/${websiteId}/devices/${deviceId}`, {
+    method: "DELETE",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function syncBatch(
+  websiteId: string,
+  deviceId: string,
+  operations: { client_operation_id: string; type: string; payload: unknown }[],
+  accessToken: string,
+) {
+  return request<{ data: SyncOperation[] }>(`/api/v1/websites/${websiteId}/sync/batch`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ device_id: deviceId, operations }),
+  });
+}
+
+export function syncStatus(websiteId: string, accessToken: string) {
+  return request<SyncStatus>(`/api/v1/websites/${websiteId}/sync/status`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function resolveSyncOperation(websiteId: string, operationId: string, action: "retry" | "discard", accessToken: string) {
+  return request<SyncOperation>(`/api/v1/websites/${websiteId}/sync/operations/${operationId}/resolve`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ action }),
+  });
+}

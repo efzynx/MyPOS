@@ -33,7 +33,13 @@ import {
   payReceivable,
   Receivable,
   recordExpense,
+  registerDevice,
+  resolveSyncOperation,
+  revokeDevice,
   salesReportCsvUrl,
+  syncBatch,
+  SyncStatus,
+  syncStatus,
   listPurchases,
   listSales,
   listStock,
@@ -110,6 +116,9 @@ export default function HomePage() {
   const [reportRange, setReportRange] = useState({ from: "", to: "" });
   const [expenseForm, setExpenseForm] = useState({ category: "rent", amount: "0", note: "" });
   const [receivablePay, setReceivablePay] = useState<Record<string, string>>({});
+  const [online, setOnline] = useState(true);
+  const [syncInfo, setSyncInfo] = useState<SyncStatus | null>(null);
+  const [offlineQueue, setOfflineQueue] = useState<{ client_operation_id: string; type: string; payload: unknown }[]>([]);
   const website = websites[0];
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const t = dictionaries[locale];
@@ -131,7 +140,7 @@ export default function HomePage() {
       },
       {
         title: t.ownerReports,
-        links: [["reports", t.reports]],
+        links: [["reports", t.reports], ["sync", t.sync]],
       },
       {
         title: t.systemBrand,
@@ -154,6 +163,7 @@ export default function HomePage() {
     settings: t.settings,
     brand: t.brandWebsite,
     reports: t.reports,
+    sync: t.sync,
   };
 
   const labels = useMemo(
@@ -237,6 +247,11 @@ export default function HomePage() {
         setDashboard(null);
         setReceivables([]);
         setPayables([]);
+      }
+      try {
+        setSyncInfo(await syncStatus(currentWebsite.id, session.access_token));
+      } catch {
+        setSyncInfo(null);
       }
     }
     // Refresh shortly before the access token expires so the session
@@ -376,6 +391,57 @@ export default function HomePage() {
       );
       setLastSale(sale);
       setCart({});
+      await reloadPOS();
+      setStatus(t.saved);
+    } catch {
+      // Offline or unreachable: queue the checkout with the prices the
+      // cashier saw, so the server can flag a price change as a conflict
+      // instead of silently selling at a different price.
+      const operation = {
+        client_operation_id: crypto.randomUUID(),
+        type: "sale_checkout",
+        payload: {
+          discount_minor: Number(posForm.discount || 0),
+          items: cartEntries.map(([productId, quantity]) => ({
+            product_id: productId,
+            quantity_milli: quantity * 1000,
+            expected_unit_price_minor: catalogItems.find((item) => item.product_id === productId)?.price_minor,
+          })),
+          payments: [{
+            payment_method_id: posForm.paymentMethodId,
+            amount_minor: cartTotal,
+            tendered_minor: Number(posForm.tendered || 0),
+          }],
+        },
+      };
+      const queue = [...offlineQueue, operation];
+      setOfflineQueue(queue);
+      localStorage.setItem("mypos-offline-queue", JSON.stringify(queue));
+      setCart({});
+      setStatus(t.queuedOffline);
+    }
+  }
+
+  async function reloadSync() {
+    if (!website || !accessToken) return;
+    setSyncInfo(await syncStatus(website.id, accessToken));
+  }
+
+  async function onSyncNow() {
+    if (!website || !accessToken) return;
+    try {
+      let clientDeviceId = localStorage.getItem("mypos-device-id");
+      if (!clientDeviceId) {
+        clientDeviceId = crypto.randomUUID();
+        localStorage.setItem("mypos-device-id", clientDeviceId);
+      }
+      const device = await registerDevice(website.id, "Web browser", clientDeviceId, accessToken);
+      if (offlineQueue.length > 0) {
+        await syncBatch(website.id, device.id, offlineQueue, accessToken);
+        setOfflineQueue([]);
+        localStorage.setItem("mypos-offline-queue", "[]");
+      }
+      await reloadSync();
       await reloadPOS();
       setStatus(t.saved);
     } catch {
@@ -1167,6 +1233,71 @@ export default function HomePage() {
                 ))}
                 {payables.map((payable) => (
                   <li key={payable.purchase_id}>{payable.supplier_name} ({payable.number}) - {t.remaining}: {payable.remaining_minor}</li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {view === "sync" && website ? (
+            <section className="section panel">
+              <h2>{t.sync}</h2>
+              <p className="muted">
+                {online ? t.onlineLabel : t.offlineLabel} - {t.queuedOperations}: {offlineQueue.length}
+                {syncInfo ? ` - ${t.conflicts}: ${syncInfo.counts.conflict ?? 0}` : ""}
+              </p>
+              <button className="button" type="button" onClick={onSyncNow}>{t.syncNow}</button>
+              <h3>{t.queuedOperations}</h3>
+              <ul>
+                {offlineQueue.map((operation) => (
+                  <li key={operation.client_operation_id}>{operation.type} - {operation.client_operation_id}</li>
+                ))}
+              </ul>
+              <h3>{t.conflicts}</h3>
+              <ul>
+                {(syncInfo?.conflicts ?? []).map((operation) => (
+                  <li key={operation.id}>
+                    {operation.type} - {operation.reason}
+                    <button
+                      className="button"
+                      type="button"
+                      onClick={async () => {
+                        await resolveSyncOperation(website.id, operation.id, "retry", accessToken);
+                        await reloadSync();
+                      }}
+                    >
+                      {t.retry}
+                    </button>
+                    <button
+                      className="button"
+                      type="button"
+                      onClick={async () => {
+                        await resolveSyncOperation(website.id, operation.id, "discard", accessToken);
+                        await reloadSync();
+                      }}
+                    >
+                      {t.discard}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <h3>{t.devices}</h3>
+              <ul>
+                {(syncInfo?.devices ?? []).map((device) => (
+                  <li key={device.id}>
+                    {device.name} ({device.platform}) - {device.last_seen_at}
+                    {device.revoked_at ? ` - ${t.discard}` : (
+                      <button
+                        className="button"
+                        type="button"
+                        onClick={async () => {
+                          await revokeDevice(website.id, device.id, accessToken);
+                          await reloadSync();
+                        }}
+                      >
+                        {t.discard}
+                      </button>
+                    )}
+                  </li>
                 ))}
               </ul>
             </section>

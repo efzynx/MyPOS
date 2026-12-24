@@ -49,6 +49,8 @@ type Store struct {
 	expenses         []domain.Expense
 	receivables      []domain.Receivable
 	periodCloses     []domain.PeriodClose
+	devices          []domain.Device
+	syncOperations   []domain.SyncOperation
 	sequence         int
 }
 

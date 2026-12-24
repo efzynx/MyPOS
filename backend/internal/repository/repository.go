@@ -125,5 +125,16 @@ type Repository interface {
 	AllJournals(ctx context.Context, websiteID string) ([]domain.JournalEntry, error)
 	AllSales(ctx context.Context, websiteID string) ([]domain.Sale, error)
 
+	RegisterDevice(ctx context.Context, websiteID, userID, name, platform, clientDeviceID string) (domain.Device, error)
+	Devices(ctx context.Context, websiteID string) ([]domain.Device, error)
+	DeviceByID(ctx context.Context, websiteID, deviceID string) (domain.Device, error)
+	RevokeDevice(ctx context.Context, websiteID, deviceID string) (domain.Device, error)
+	TouchDevice(ctx context.Context, deviceID string) error
+	SyncOperationByClientID(ctx context.Context, websiteID, clientOperationID string) (domain.SyncOperation, error)
+	SyncOperationByID(ctx context.Context, websiteID, operationID string) (domain.SyncOperation, error)
+	SaveSyncOperation(ctx context.Context, operation domain.SyncOperation) (domain.SyncOperation, error)
+	UpdateSyncOperation(ctx context.Context, operationID, status, reason, resultID string) (domain.SyncOperation, error)
+	SyncOperations(ctx context.Context, websiteID string, limit, offset int) ([]domain.SyncOperation, error)
+
 	Audit(ctx context.Context, websiteID, userID, action, entityType, entityID string) error
 }
