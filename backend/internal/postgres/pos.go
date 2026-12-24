@@ -415,6 +415,33 @@ func (r *Repository) Checkout(ctx context.Context, websiteID, userID, idempotenc
 		if err != nil {
 			return domain.Sale{}, mapErr(err)
 		}
+		if recipe, err := queries.GetActiveRecipeForProduct(ctx, db.GetActiveRecipeForProductParams{WebsiteID: websiteUUID, ProductID: productUUID}); err == nil && recipe.DeductOnSale {
+			if settingsRow.AllowNegativeStock {
+				continue
+			}
+			ingredients, err := queries.ListRecipeItems(ctx, recipe.ID)
+			if err != nil {
+				return domain.Sale{}, err
+			}
+			for _, ingredient := range ingredients {
+				required := ingredient.QuantityMilli * quantity / recipe.YieldMilli
+				balance, err := queries.GetStockBalanceForUpdate(ctx, db.GetStockBalanceForUpdateParams{
+					WebsiteID: websiteUUID, ItemType: "raw_material", ItemID: ingredient.RawMaterialID,
+				})
+				available := int64(0)
+				if err == nil {
+					available = balance.QuantityMilli
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return domain.Sale{}, err
+				}
+				if available < required {
+					return domain.Sale{}, repository.ErrInsufficientStock
+				}
+			}
+			continue
+		} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return domain.Sale{}, err
+		}
 		if !product.TrackStock || settingsRow.AllowNegativeStock {
 			continue
 		}
@@ -497,7 +524,21 @@ func (r *Repository) Checkout(ctx context.Context, websiteID, userID, idempotenc
 	// taken above for tracked products.
 	cogs := int64(0)
 	unitCosts := make([]int64, len(lines))
+	recipeByLine := make([]*db.Recipe, len(lines))
 	for i, entry := range lines {
+		if recipe, err := queries.GetActiveRecipeForProduct(ctx, db.GetActiveRecipeForProductParams{WebsiteID: websiteUUID, ProductID: entry.product.ID}); err == nil && recipe.DeductOnSale {
+			recipeCopy := recipe
+			recipeByLine[i] = &recipeCopy
+			decorated, err := r.decorateRecipe(ctx, queries, recipe)
+			if err != nil {
+				return domain.Sale{}, err
+			}
+			unitCosts[i] = decorated.UnitCostMinor
+			cogs += domain.LineValueMinor(entry.item.QuantityMilli, unitCosts[i])
+			continue
+		} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return domain.Sale{}, err
+		}
 		if !entry.product.TrackStock {
 			continue
 		}
@@ -532,7 +573,28 @@ func (r *Repository) Checkout(ctx context.Context, websiteID, userID, idempotenc
 		}); err != nil {
 			return domain.Sale{}, err
 		}
-		if entry.product.TrackStock {
+		if recipeByLine[i] != nil {
+			ingredients, err := queries.ListRecipeItems(ctx, recipeByLine[i].ID)
+			if err != nil {
+				return domain.Sale{}, err
+			}
+			for _, ingredient := range ingredients {
+				required := ingredient.QuantityMilli * entry.item.QuantityMilli / recipeByLine[i].YieldMilli
+				balance, err := queries.GetStockBalanceForUpdate(ctx, db.GetStockBalanceForUpdateParams{
+					WebsiteID: websiteUUID, ItemType: "raw_material", ItemID: ingredient.RawMaterialID,
+				})
+				ingredientCost := int64(0)
+				if err == nil {
+					ingredientCost = balance.AverageCostMinor
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return domain.Sale{}, err
+				}
+				if _, err := applyMovementTx(ctx, queries, websiteUUID, userUUID, "raw_material", ingredient.RawMaterialID,
+					"sale", -required, ingredientCost, "sale", uuidString(row.ID), "", pgtype.UUID{}); err != nil {
+					return domain.Sale{}, err
+				}
+			}
+		} else if entry.product.TrackStock {
 			if _, err := applyMovementTx(ctx, queries, websiteUUID, userUUID, "product", entry.product.ID,
 				"sale", -entry.item.QuantityMilli, unitCosts[i], "sale", uuidString(row.ID), "", pgtype.UUID{}); err != nil {
 				return domain.Sale{}, err

@@ -227,6 +227,19 @@ func (s *Store) Checkout(_ context.Context, websiteID, userID, idempotencyKey st
 	}
 	for productID, quantity := range needed {
 		product := s.products[productID]
+		if recipe, ok := s.activeRecipeLocked(websiteID, productID); ok && recipe.DeductOnSale {
+			if settings.AllowNegativeStock {
+				continue
+			}
+			for _, ingredient := range recipe.Items {
+				required := ingredient.QuantityMilli * quantity / recipe.YieldMilli
+				balance := s.balances[balanceKey(websiteID, "raw_material", ingredient.RawMaterialID)]
+				if balance.QuantityMilli < required {
+					return domain.Sale{}, repository.ErrInsufficientStock
+				}
+			}
+			continue
+		}
 		if !product.TrackStock || settings.AllowNegativeStock {
 			continue
 		}
@@ -302,7 +315,19 @@ func (s *Store) Checkout(_ context.Context, websiteID, userID, idempotencyKey st
 	for _, entry := range lines {
 		balance := s.balances[balanceKey(websiteID, "product", entry.product.ID)]
 		unitCost := balance.AverageCostMinor
-		if entry.product.TrackStock {
+		if recipe, ok := s.activeRecipeLocked(websiteID, entry.product.ID); ok && recipe.DeductOnSale {
+			// Made-to-order products consume ingredients at sale time and
+			// snapshot the recipe HPP as COGS.
+			decorated := s.decorateRecipe(recipe)
+			unitCost = decorated.UnitCostMinor
+			for _, ingredient := range recipe.Items {
+				required := ingredient.QuantityMilli * entry.item.QuantityMilli / recipe.YieldMilli
+				ingredientBalance := s.balances[balanceKey(websiteID, "raw_material", ingredient.RawMaterialID)]
+				s.applyMovementLocked(websiteID, userID, "raw_material", ingredient.RawMaterialID, "sale",
+					-required, ingredientBalance.AverageCostMinor, "sale", sale.ID, "")
+			}
+			cogs += domain.LineValueMinor(entry.item.QuantityMilli, unitCost)
+		} else if entry.product.TrackStock {
 			s.applyMovementLocked(websiteID, userID, "product", entry.product.ID, "sale",
 				-entry.item.QuantityMilli, unitCost, "sale", sale.ID, "")
 			cogs += domain.LineValueMinor(entry.item.QuantityMilli, unitCost)

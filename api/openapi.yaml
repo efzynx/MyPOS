@@ -1069,6 +1069,225 @@ paths:
       responses:
         '200': { description: Sales summary }
         '403': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/recipes:
+    get:
+      summary: List versioned recipes with batch cost, unit COGS, and margin
+      operationId: listRecipes
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Create a new recipe version, optionally activating it
+      operationId: createRecipe
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [product_id, yield_milli, items], properties: { product_id: { type: string }, yield_milli: { type: integer, format: int64 }, additional_cost_minor: { type: integer, format: int64 }, deduct_on_sale: { type: boolean }, activate: { type: boolean }, note: { type: string }, items: { type: array, items: { type: object, required: [raw_material_id, quantity_milli], properties: { raw_material_id: { type: string }, quantity_milli: { type: integer, format: int64 } } } } } }
+      responses:
+        '201': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/recipes/{recipe_id}/activate:
+    post:
+      summary: Activate a recipe version, archiving the previous active version
+      operationId: activateRecipe
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: recipe_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/productions:
+    get:
+      summary: List production runs
+      operationId: listProductions
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Run production atomically and idempotently, consuming ingredients and producing finished stock with waste cost
+      operationId: runProduction
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [recipe_id, idempotency_key, batches_milli, actual_yield_milli], properties: { recipe_id: { type: string }, idempotency_key: { type: string }, batches_milli: { type: integer, format: int64 }, actual_yield_milli: { type: integer, format: int64 }, waste_milli: { type: integer, format: int64 }, note: { type: string } } }
+      responses:
+        '201': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/waste:
+    get:
+      summary: List waste records
+      operationId: listWaste
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Record waste with a reason, decreasing stock and posting waste expense
+      operationId: recordWaste
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [item_type, item_id, quantity_milli, reason], properties: { item_type: { type: string, enum: [product, raw_material] }, item_id: { type: string }, quantity_milli: { type: integer, format: int64 }, reason: { type: string } } }
+      responses:
+        '201': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/opname:
+    get:
+      summary: List stock opname sessions
+      operationId: listOpname
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Create an opname session snapshotting system quantities as the cutoff
+      operationId: createOpname
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { note: { type: string } } }
+      responses:
+        '201': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/opname/{session_id}:
+    get:
+      summary: Opname session detail with variances
+      operationId: getOpname
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: session_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/opname/{session_id}/counts:
+    post:
+      summary: Record physical counts
+      operationId: countOpname
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: session_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [counts], properties: { counts: { type: array, items: { type: object, required: [opname_item_id, counted_quantity_milli], properties: { opname_item_id: { type: string }, counted_quantity_milli: { type: integer, format: int64 } } } } } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/opname/{session_id}/submit:
+    post:
+      summary: Submit a fully counted opname session
+      operationId: opnameSubmit
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: session_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/opname/{session_id}/approve:
+    post:
+      summary: Approve an opname session (owner only)
+      operationId: opnameApprove
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: session_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/opname/{session_id}/post:
+    post:
+      summary: Post opname adjustments and journal (owner only)
+      operationId: opnamePost
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: session_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/opname/{session_id}/cancel:
+    post:
+      summary: Cancel an opname session
+      operationId: opnameCancel
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: session_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     bearerAuth:

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -202,5 +203,83 @@ func TestPostgresFoundationFlow(t *testing.T) {
 	}
 	if closed.ExpectedCashMinor != 1160000 || closed.VarianceMinor != 0 {
 		t.Fatalf("closed shift = %+v, want expected 1160000 variance 0", closed)
+	}
+
+	// Recipe, production, waste, and opname against PostgreSQL. Buy raw
+	// material stock first.
+	rawRec := request(handler, http.MethodGet, "/api/v1/websites/"+websiteID+"/raw-materials", owner.AccessToken, "")
+	var rawMaterials struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rawRec.Body.Bytes(), &rawMaterials); err != nil || len(rawMaterials.Data) == 0 {
+		t.Fatalf("seed raw materials missing: %v %s", err, rawRec.Body.String())
+	}
+	rawPurchaseBody := `{"supplier_id":"` + suppliers.Data[0].ID + `","number":"PO-PG-RAW","items":[{"item_type":"raw_material","item_id":"` + rawMaterials.Data[0].ID + `","quantity_ordered_milli":100000,"unit_cost_minor":100000}]}`
+	rawPurchaseRec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/purchases", owner.AccessToken, rawPurchaseBody)
+	var rawPurchase struct {
+		ID    string `json:"id"`
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rawPurchaseRec.Body.Bytes(), &rawPurchase); err != nil {
+		t.Fatal(err)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/purchases/"+rawPurchase.ID+"/receive", owner.AccessToken,
+		`{"idempotency_key":"pg-raw-recv","items":[{"purchase_item_id":"`+rawPurchase.Items[0].ID+`","quantity_milli":100000}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("receive raw status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	recipeBody := `{"product_id":"` + products.Data[0].ID + `","yield_milli":10000,"additional_cost_minor":50000,"activate":true,"items":[{"raw_material_id":"` + rawMaterials.Data[0].ID + `","quantity_milli":5000}]}`
+	recipeRec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/recipes", owner.AccessToken, recipeBody)
+	if recipeRec.Code != http.StatusCreated {
+		t.Fatalf("create recipe status = %d, body = %s", recipeRec.Code, recipeRec.Body.String())
+	}
+	var recipe struct {
+		ID            string `json:"id"`
+		UnitCostMinor int64  `json:"unit_cost_minor"`
+	}
+	if err := json.Unmarshal(recipeRec.Body.Bytes(), &recipe); err != nil {
+		t.Fatal(err)
+	}
+	if recipe.UnitCostMinor != 55000 {
+		t.Fatalf("recipe HPP = %d, want 55000", recipe.UnitCostMinor)
+	}
+	productionBody := `{"recipe_id":"` + recipe.ID + `","idempotency_key":"pg-prod-1","batches_milli":2000,"actual_yield_milli":18000,"waste_milli":2000}`
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/productions", owner.AccessToken, productionBody); rec.Code != http.StatusCreated {
+		t.Fatalf("production status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/productions", owner.AccessToken, productionBody); rec.Code != http.StatusOK {
+		t.Fatalf("replay production status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	opnameRec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/opname", owner.AccessToken, `{"note":"pg"}`)
+	if opnameRec.Code != http.StatusCreated {
+		t.Fatalf("create opname status = %d, body = %s", opnameRec.Code, opnameRec.Body.String())
+	}
+	var session struct {
+		ID    string `json:"id"`
+		Items []struct {
+			ID                  string `json:"id"`
+			SystemQuantityMilli int64  `json:"system_quantity_milli"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(opnameRec.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	counts := ""
+	for _, item := range session.Items {
+		if counts != "" {
+			counts += ","
+		}
+		counts += `{"opname_item_id":"` + item.ID + `","counted_quantity_milli":` + strconv.FormatInt(item.SystemQuantityMilli, 10) + `}`
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/opname/"+session.ID+"/counts", owner.AccessToken, `{"counts":[`+counts+`]}`); rec.Code != http.StatusOK {
+		t.Fatalf("count opname status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	for _, action := range []string{"submit", "approve", "post"} {
+		if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/opname/"+session.ID+"/"+action, owner.AccessToken, ""); rec.Code != http.StatusOK {
+			t.Fatalf("opname %s status = %d, body = %s", action, rec.Code, rec.Body.String())
+		}
 	}
 }

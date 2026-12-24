@@ -472,3 +472,87 @@ func RoundToNearest(totalMinor, multipleMinor int64) (int64, int64) {
 	rounded := ((totalMinor + multipleMinor/2) / multipleMinor) * multipleMinor
 	return rounded, rounded - totalMinor
 }
+
+type RecipeItem struct {
+	ID              string `json:"id"`
+	RawMaterialID   string `json:"raw_material_id"`
+	RawMaterialName string `json:"raw_material_name"`
+	QuantityMilli   int64  `json:"quantity_milli"`
+	UnitCostMinor   int64  `json:"unit_cost_minor"`
+	LineCostMinor   int64  `json:"line_cost_minor"`
+}
+
+type Recipe struct {
+	ID                  string       `json:"id"`
+	WebsiteID           string       `json:"website_id"`
+	ProductID           string       `json:"product_id"`
+	ProductName         string       `json:"product_name"`
+	Version             int          `json:"version"`
+	Status              string       `json:"status"`
+	YieldMilli          int64        `json:"yield_milli"`
+	AdditionalCostMinor int64        `json:"additional_cost_minor"`
+	DeductOnSale        bool         `json:"deduct_on_sale"`
+	Note                string       `json:"note"`
+	Items               []RecipeItem `json:"items,omitempty"`
+	BatchCostMinor      int64        `json:"batch_cost_minor"`
+	UnitCostMinor       int64        `json:"unit_cost_minor"`
+	PriceMinor          int64        `json:"price_minor"`
+	MarginMinor         int64        `json:"margin_minor"`
+	CreatedAt           time.Time    `json:"created_at"`
+}
+
+type Production struct {
+	ID                  string    `json:"id"`
+	WebsiteID           string    `json:"website_id"`
+	RecipeID            string    `json:"recipe_id"`
+	ProductID           string    `json:"product_id"`
+	ProductName         string    `json:"product_name"`
+	BatchesMilli        int64     `json:"batches_milli"`
+	PlannedYieldMilli   int64     `json:"planned_yield_milli"`
+	ActualYieldMilli    int64     `json:"actual_yield_milli"`
+	WasteMilli          int64     `json:"waste_milli"`
+	IngredientCostMinor int64     `json:"ingredient_cost_minor"`
+	AdditionalCostMinor int64     `json:"additional_cost_minor"`
+	WasteCostMinor      int64     `json:"waste_cost_minor"`
+	UnitCostMinor       int64     `json:"unit_cost_minor"`
+	Note                string    `json:"note"`
+	IdempotencyKey      string    `json:"-"`
+	Replayed            bool      `json:"replayed,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
+}
+
+type WasteRecord struct {
+	ID            string    `json:"id"`
+	WebsiteID     string    `json:"website_id"`
+	ItemType      string    `json:"item_type"`
+	ItemID        string    `json:"item_id"`
+	ItemName      string    `json:"item_name"`
+	QuantityMilli int64     `json:"quantity_milli"`
+	ValueMinor    int64     `json:"value_minor"`
+	Reason        string    `json:"reason"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+type OpnameItem struct {
+	ID                   string `json:"id"`
+	ItemType             string `json:"item_type"`
+	ItemID               string `json:"item_id"`
+	ItemName             string `json:"item_name"`
+	SystemQuantityMilli  int64  `json:"system_quantity_milli"`
+	CountedQuantityMilli *int64 `json:"counted_quantity_milli,omitempty"`
+	VarianceMilli        *int64 `json:"variance_milli,omitempty"`
+	UnitCostMinor        int64  `json:"unit_cost_minor"`
+	VarianceValueMinor   int64  `json:"variance_value_minor"`
+}
+
+type OpnameSession struct {
+	ID                 string       `json:"id"`
+	WebsiteID          string       `json:"website_id"`
+	Status             string       `json:"status"`
+	Note               string       `json:"note"`
+	CreatedBy          string       `json:"created_by"`
+	ApprovedBy         string       `json:"approved_by,omitempty"`
+	Items              []OpnameItem `json:"items,omitempty"`
+	VarianceValueMinor int64        `json:"variance_value_minor"`
+	CreatedAt          time.Time    `json:"created_at"`
+}

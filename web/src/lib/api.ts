@@ -372,3 +372,134 @@ export function listSales(websiteId: string, accessToken: string) {
     headers: authHeaders(accessToken),
   });
 }
+
+export type Recipe = {
+  id: string;
+  product_id: string;
+  product_name: string;
+  version: number;
+  status: string;
+  yield_milli: number;
+  deduct_on_sale: boolean;
+  batch_cost_minor: number;
+  unit_cost_minor: number;
+  margin_minor: number;
+  items: Array<{ raw_material_name: string; quantity_milli: number; line_cost_minor: number }>;
+};
+
+export type Production = {
+  id: string;
+  product_name: string;
+  actual_yield_milli: number;
+  waste_milli: number;
+  unit_cost_minor: number;
+};
+
+export type OpnameSession = {
+  id: string;
+  status: string;
+  variance_value_minor: number;
+  items: Array<{
+    id: string;
+    item_name: string;
+    system_quantity_milli: number;
+    counted_quantity_milli?: number;
+    variance_milli?: number;
+  }>;
+};
+
+export function listRecipes(websiteId: string, accessToken: string) {
+  return request<{ data: Recipe[] }>(`/api/v1/websites/${websiteId}/recipes`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createRecipe(
+  websiteId: string,
+  payload: {
+    product_id: string;
+    yield_milli: number;
+    additional_cost_minor: number;
+    deduct_on_sale: boolean;
+    activate: boolean;
+    items: Array<{ raw_material_id: string; quantity_milli: number }>;
+  },
+  accessToken: string,
+) {
+  return request<Recipe>(`/api/v1/websites/${websiteId}/recipes`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function activateRecipe(websiteId: string, recipeId: string, accessToken: string) {
+  return request<Recipe>(`/api/v1/websites/${websiteId}/recipes/${recipeId}/activate`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listProductions(websiteId: string, accessToken: string) {
+  return request<{ data: Production[] }>(`/api/v1/websites/${websiteId}/productions`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function runProduction(
+  websiteId: string,
+  payload: { recipe_id: string; batches_milli: number; actual_yield_milli: number; waste_milli: number },
+  accessToken: string,
+) {
+  return request<Production>(`/api/v1/websites/${websiteId}/productions`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ idempotency_key: crypto.randomUUID(), ...payload }),
+  });
+}
+
+export function recordWaste(
+  websiteId: string,
+  payload: { item_type: string; item_id: string; quantity_milli: number; reason: string },
+  accessToken: string,
+) {
+  return request<{ value_minor: number }>(`/api/v1/websites/${websiteId}/waste`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listOpname(websiteId: string, accessToken: string) {
+  return request<{ data: OpnameSession[] }>(`/api/v1/websites/${websiteId}/opname`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createOpname(websiteId: string, accessToken: string) {
+  return request<OpnameSession>(`/api/v1/websites/${websiteId}/opname`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ note: "" }),
+  });
+}
+
+export function countOpname(
+  websiteId: string,
+  sessionId: string,
+  counts: Array<{ opname_item_id: string; counted_quantity_milli: number }>,
+  accessToken: string,
+) {
+  return request<OpnameSession>(`/api/v1/websites/${websiteId}/opname/${sessionId}/counts`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ counts }),
+  });
+}
+
+export function transitionOpname(websiteId: string, sessionId: string, action: string, accessToken: string) {
+  return request<OpnameSession>(`/api/v1/websites/${websiteId}/opname/${sessionId}/${action}`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+  });
+}

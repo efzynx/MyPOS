@@ -5,10 +5,14 @@ import { brandPresets, defaultBrand } from "@/lib/brand";
 import { dictionaries, Locale } from "@/lib/i18n";
 import {
   Brand,
+  activateRecipe,
   CatalogItem,
   checkout,
   closeShift,
+  countOpname,
+  createOpname,
   createPaymentMethod,
+  createRecipe,
   createPurchase,
   createWebsiteUser,
   getBrand,
@@ -18,7 +22,10 @@ import {
   InventorySummary,
   listMasterData,
   listCatalog,
+  listOpname,
   listPaymentMethods,
+  listProductions,
+  listRecipes,
   listPurchases,
   listSales,
   listStock,
@@ -26,7 +33,13 @@ import {
   login,
   logout,
   openShift,
+  OpnameSession,
   payPurchase,
+  Production,
+  Recipe,
+  recordWaste,
+  runProduction,
+  transitionOpname,
   Purchase,
   receivePurchase,
   Sale,
@@ -74,6 +87,13 @@ export default function HomePage() {
   const [sales, setSales] = useState<Sale[]>([]);
   const [lastSale, setLastSale] = useState<Sale | null>(null);
   const [posForm, setPosForm] = useState({ discount: "0", paymentMethodId: "", tendered: "0", openingCash: "0", countedCash: "0", note: "" });
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [productions, setProductions] = useState<Production[]>([]);
+  const [opnameSessions, setOpnameSessions] = useState<OpnameSession[]>([]);
+  const [recipeForm, setRecipeForm] = useState({ productId: "", rawMaterialId: "", yieldQuantity: "1", ingredientQuantity: "1", additionalCost: "0", deductOnSale: false });
+  const [productionForm, setProductionForm] = useState({ recipeId: "", batches: "1", actualYield: "1", waste: "0" });
+  const [wasteForm, setWasteForm] = useState({ itemKey: "", quantity: "1", reason: "" });
+  const [opnameCounts, setOpnameCounts] = useState<Record<string, string>>({});
   const website = websites[0];
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const t = dictionaries[locale];
@@ -194,6 +214,15 @@ export default function HomePage() {
         setCatalogItems([]);
         setCurrentShift(null);
         setSales([]);
+      }
+      try {
+        setRecipes((await listRecipes(currentWebsite.id, session.access_token)).data);
+        setProductions((await listProductions(currentWebsite.id, session.access_token)).data);
+        setOpnameSessions((await listOpname(currentWebsite.id, session.access_token)).data);
+      } catch {
+        setRecipes([]);
+        setProductions([]);
+        setOpnameSessions([]);
       }
     }
     // Refresh shortly before the access token expires so the session
@@ -331,6 +360,112 @@ export default function HomePage() {
       setLastSale(sale);
       setCart({});
       await reloadPOS();
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+
+  async function reloadProduction() {
+    if (!website || !accessToken) return;
+    setRecipes((await listRecipes(website.id, accessToken)).data);
+    setProductions((await listProductions(website.id, accessToken)).data);
+    setOpnameSessions((await listOpname(website.id, accessToken)).data);
+    await reloadInventory().catch(() => undefined);
+  }
+
+  async function onCreateRecipe(event: FormEvent) {
+    event.preventDefault();
+    if (!website) return;
+    try {
+      await createRecipe(website.id, {
+        product_id: recipeForm.productId,
+        yield_milli: Math.round(Number(recipeForm.yieldQuantity) * 1000),
+        additional_cost_minor: Number(recipeForm.additionalCost),
+        deduct_on_sale: recipeForm.deductOnSale,
+        activate: true,
+        items: [{
+          raw_material_id: recipeForm.rawMaterialId,
+          quantity_milli: Math.round(Number(recipeForm.ingredientQuantity) * 1000),
+        }],
+      }, accessToken);
+      await reloadProduction();
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+  async function onRunProduction(event: FormEvent) {
+    event.preventDefault();
+    if (!website) return;
+    try {
+      await runProduction(website.id, {
+        recipe_id: productionForm.recipeId,
+        batches_milli: Math.round(Number(productionForm.batches) * 1000),
+        actual_yield_milli: Math.round(Number(productionForm.actualYield) * 1000),
+        waste_milli: Math.round(Number(productionForm.waste) * 1000),
+      }, accessToken);
+      await reloadProduction();
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+  async function onRecordWaste(event: FormEvent) {
+    event.preventDefault();
+    if (!website) return;
+    const [itemType, itemId] = wasteForm.itemKey.split("|");
+    try {
+      await recordWaste(website.id, {
+        item_type: itemType,
+        item_id: itemId,
+        quantity_milli: Math.round(Number(wasteForm.quantity) * 1000),
+        reason: wasteForm.reason,
+      }, accessToken);
+      await reloadProduction();
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+  async function onCreateOpname() {
+    if (!website) return;
+    try {
+      await createOpname(website.id, accessToken);
+      await reloadProduction();
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+  async function onSaveCounts(session: OpnameSession) {
+    if (!website) return;
+    const counts = session.items
+      .filter((item) => opnameCounts[item.id] !== undefined && opnameCounts[item.id] !== "")
+      .map((item) => ({
+        opname_item_id: item.id,
+        counted_quantity_milli: Math.round(Number(opnameCounts[item.id]) * 1000),
+      }));
+    if (counts.length === 0) return;
+    try {
+      await countOpname(website.id, session.id, counts, accessToken);
+      await reloadProduction();
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+  async function onTransitionOpname(session: OpnameSession, action: string) {
+    if (!website) return;
+    try {
+      await transitionOpname(website.id, session.id, action, accessToken);
+      await reloadProduction();
       setStatus(t.saved);
     } catch {
       setStatus(t.error);
@@ -740,6 +875,148 @@ export default function HomePage() {
                 </div>
                 <button className="button" type="submit">{t.createPurchase}</button>
               </form>
+            </section>
+          ) : null}
+
+
+          {website && summary ? (
+            <section className="section panel">
+              <h2>{t.recipes}</h2>
+              <ul>
+                {recipes.map((recipe) => (
+                  <li key={recipe.id}>
+                    {recipe.product_name} v{recipe.version} - {recipe.status} - HPP: {recipe.unit_cost_minor} - {t.margin}: {recipe.margin_minor}
+                    {recipe.status !== "active" ? (
+                      <button className="button" type="button" onClick={async () => { await activateRecipe(website.id, recipe.id, accessToken); await reloadProduction(); }}>{t.activate}</button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+              <form onSubmit={onCreateRecipe} className="form">
+                <div className="field">
+                  <label htmlFor="recipe-product">{t.products}</label>
+                  <select id="recipe-product" value={recipeForm.productId} onChange={(event) => setRecipeForm({ ...recipeForm, productId: event.target.value })} required>
+                    <option value="" />
+                    {catalog.filter((item) => item.itemType === "product").map((item) => (
+                      <option key={item.id} value={item.id}>{item.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="recipe-material">{t.rawMaterials}</label>
+                  <select id="recipe-material" value={recipeForm.rawMaterialId} onChange={(event) => setRecipeForm({ ...recipeForm, rawMaterialId: event.target.value })} required>
+                    <option value="" />
+                    {catalog.filter((item) => item.itemType === "raw_material").map((item) => (
+                      <option key={item.id} value={item.id}>{item.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="recipe-yield">{t.yield}</label>
+                  <input id="recipe-yield" type="number" min="0.001" step="0.001" value={recipeForm.yieldQuantity} onChange={(event) => setRecipeForm({ ...recipeForm, yieldQuantity: event.target.value })} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="recipe-ingredient">{t.ingredientQuantity}</label>
+                  <input id="recipe-ingredient" type="number" min="0.001" step="0.001" value={recipeForm.ingredientQuantity} onChange={(event) => setRecipeForm({ ...recipeForm, ingredientQuantity: event.target.value })} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="recipe-additional">{t.additionalCost}</label>
+                  <input id="recipe-additional" type="number" min="0" value={recipeForm.additionalCost} onChange={(event) => setRecipeForm({ ...recipeForm, additionalCost: event.target.value })} />
+                </div>
+                <label>
+                  <input type="checkbox" checked={recipeForm.deductOnSale} onChange={(event) => setRecipeForm({ ...recipeForm, deductOnSale: event.target.checked })} />
+                  {t.deductOnSale}
+                </label>
+                <button className="button" type="submit">{t.createRecipe}</button>
+              </form>
+              <h3>{t.production}</h3>
+              <ul>
+                {productions.map((production) => (
+                  <li key={production.id}>{production.product_name} - {t.actualYield}: {production.actual_yield_milli / 1000} - {t.waste}: {production.waste_milli / 1000} - HPP: {production.unit_cost_minor}</li>
+                ))}
+              </ul>
+              <form onSubmit={onRunProduction} className="form">
+                <div className="field">
+                  <label htmlFor="production-recipe">{t.recipes}</label>
+                  <select id="production-recipe" value={productionForm.recipeId} onChange={(event) => setProductionForm({ ...productionForm, recipeId: event.target.value })} required>
+                    <option value="" />
+                    {recipes.map((recipe) => (
+                      <option key={recipe.id} value={recipe.id}>{recipe.product_name} v{recipe.version}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="production-batches">{t.batches}</label>
+                  <input id="production-batches" type="number" min="0.001" step="0.001" value={productionForm.batches} onChange={(event) => setProductionForm({ ...productionForm, batches: event.target.value })} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="production-yield">{t.actualYield}</label>
+                  <input id="production-yield" type="number" min="0" step="0.001" value={productionForm.actualYield} onChange={(event) => setProductionForm({ ...productionForm, actualYield: event.target.value })} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="production-waste">{t.waste}</label>
+                  <input id="production-waste" type="number" min="0" step="0.001" value={productionForm.waste} onChange={(event) => setProductionForm({ ...productionForm, waste: event.target.value })} />
+                </div>
+                <button className="button" type="submit">{t.runProduction}</button>
+              </form>
+              <h3>{t.waste}</h3>
+              <form onSubmit={onRecordWaste} className="form">
+                <div className="field">
+                  <label htmlFor="waste-item">{t.item}</label>
+                  <select id="waste-item" value={wasteForm.itemKey} onChange={(event) => setWasteForm({ ...wasteForm, itemKey: event.target.value })} required>
+                    <option value="" />
+                    {catalog.map((item) => (
+                      <option key={`${item.itemType}-${item.id}`} value={`${item.itemType}|${item.id}`}>{item.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="waste-quantity">{t.quantity}</label>
+                  <input id="waste-quantity" type="number" min="0.001" step="0.001" value={wasteForm.quantity} onChange={(event) => setWasteForm({ ...wasteForm, quantity: event.target.value })} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="waste-reason">{t.reason}</label>
+                  <input id="waste-reason" value={wasteForm.reason} onChange={(event) => setWasteForm({ ...wasteForm, reason: event.target.value })} required />
+                </div>
+                <button className="button" type="submit">{t.recordWaste}</button>
+              </form>
+              <h3>{t.opname}</h3>
+              <button className="button" type="button" onClick={onCreateOpname}>{t.createOpname}</button>
+              {opnameSessions.map((session) => (
+                <div key={session.id} className="panel">
+                  <p>{session.status} - {t.variance}: {session.variance_value_minor}</p>
+                  <ul>
+                    {session.items.map((item) => (
+                      <li key={item.id}>
+                        {item.item_name} - {t.systemQuantity}: {item.system_quantity_milli / 1000}
+                        {item.counted_quantity_milli !== undefined ? ` - ${t.countedQuantity}: ${item.counted_quantity_milli / 1000}` : ""}
+                        {session.status === "counting" ? (
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.001"
+                            aria-label={`${t.countedQuantity} ${item.item_name}`}
+                            value={opnameCounts[item.id] ?? ""}
+                            onChange={(event) => setOpnameCounts({ ...opnameCounts, [item.id]: event.target.value })}
+                          />
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                  {session.status === "counting" ? (
+                    <>
+                      <button className="button" type="button" onClick={() => onSaveCounts(session)}>{t.save}</button>
+                      <button className="button" type="button" onClick={() => onTransitionOpname(session, "submit")}>{t.submit}</button>
+                    </>
+                  ) : null}
+                  {session.status === "submitted" ? (
+                    <button className="button" type="button" onClick={() => onTransitionOpname(session, "approve")}>{t.approve}</button>
+                  ) : null}
+                  {session.status === "approved" ? (
+                    <button className="button" type="button" onClick={() => onTransitionOpname(session, "post")}>{t.post}</button>
+                  ) : null}
+                </div>
+              ))}
             </section>
           ) : null}
 

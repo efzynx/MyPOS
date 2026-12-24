@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/efzynx/MyPOS/backend/internal/config"
@@ -821,5 +822,250 @@ func TestPOSCheckoutShiftFlow(t *testing.T) {
 	}
 	if summary.SalesCount != 0 {
 		t.Fatalf("sales summary count = %d, want 0 after void", summary.SalesCount)
+	}
+}
+
+func TestRecipeProductionWasteOpnameFlow(t *testing.T) {
+	handler := testHandler()
+	owner := login(t, handler, "owner@demo.mypos.local")
+	warehouse := login(t, handler, "warehouse@demo.mypos.local")
+	cashier := login(t, handler, "cashier@demo.mypos.local")
+
+	// Stock 100 raw units at 100000 minor each.
+	rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases", owner.AccessToken,
+		`{"supplier_id":"sup_demo","number":"PO-RAW","items":[{"item_type":"raw_material","item_id":"raw_demo","quantity_ordered_milli":100000,"unit_cost_minor":100000}]}`)
+	var purchase struct {
+		ID    string `json:"id"`
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &purchase); err != nil {
+		t.Fatal(err)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases/"+purchase.ID+"/receive", owner.AccessToken,
+		`{"idempotency_key":"raw-recv","items":[{"purchase_item_id":"`+purchase.Items[0].ID+`","quantity_milli":100000}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("receive raw status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// Recipe: 5 raw per batch, yield 10 products, additional cost 50000.
+	// Batch cost = 5*100000 + 50000 = 550000, HPP = 55000 per unit.
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/recipes", warehouse.AccessToken,
+		`{"product_id":"prd_demo","yield_milli":10000,"additional_cost_minor":50000,"activate":true,"items":[{"raw_material_id":"raw_demo","quantity_milli":5000}]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create recipe status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var recipe struct {
+		ID             string `json:"id"`
+		Version        int    `json:"version"`
+		Status         string `json:"status"`
+		BatchCostMinor int64  `json:"batch_cost_minor"`
+		UnitCostMinor  int64  `json:"unit_cost_minor"`
+		MarginMinor    int64  `json:"margin_minor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &recipe); err != nil {
+		t.Fatal(err)
+	}
+	if recipe.BatchCostMinor != 550000 || recipe.UnitCostMinor != 55000 || recipe.MarginMinor != 945000 {
+		t.Fatalf("recipe HPP = %+v, want batch 550000 unit 55000 margin 945000", recipe)
+	}
+
+	// Cashier cannot manage recipes.
+	if rec := request(handler, http.MethodGet, "/api/v1/websites/web_demo/recipes", cashier.AccessToken, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("cashier recipes status = %d, want 403", rec.Code)
+	}
+
+	// Produce 2 batches: consume 10 raw, planned 20, actual 18, waste 2.
+	productionBody := `{"recipe_id":"` + recipe.ID + `","idempotency_key":"prod-1","batches_milli":2000,"actual_yield_milli":18000,"waste_milli":2000}`
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/productions", warehouse.AccessToken, productionBody)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("production status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var production struct {
+		IngredientCostMinor int64 `json:"ingredient_cost_minor"`
+		WasteCostMinor      int64 `json:"waste_cost_minor"`
+		UnitCostMinor       int64 `json:"unit_cost_minor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &production); err != nil {
+		t.Fatal(err)
+	}
+	// Total cost 1100000, waste share 2/20 = 110000, unit = 990000/18 = 55000.
+	if production.IngredientCostMinor != 1000000 || production.WasteCostMinor != 110000 || production.UnitCostMinor != 55000 {
+		t.Fatalf("production = %+v", production)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/productions", warehouse.AccessToken, productionBody); rec.Code != http.StatusOK {
+		t.Fatalf("replay production status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// Production beyond ingredient stock fails without consuming.
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/productions", warehouse.AccessToken,
+		`{"recipe_id":"`+recipe.ID+`","idempotency_key":"prod-2","batches_milli":100000,"actual_yield_milli":1000000}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("over-production status = %d, want 422", rec.Code)
+	}
+
+	// Standalone waste of 3 products.
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/waste", warehouse.AccessToken,
+		`{"item_type":"product","item_id":"prd_demo","quantity_milli":3000,"reason":"expired"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("waste status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var waste struct {
+		ValueMinor int64 `json:"value_minor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &waste); err != nil {
+		t.Fatal(err)
+	}
+	if waste.ValueMinor != 165000 {
+		t.Fatalf("waste value = %d, want 165000", waste.ValueMinor)
+	}
+
+	// Opname: product system 15, raw system 90. Count product 14, raw 90.
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/opname", warehouse.AccessToken, `{"note":"monthly"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create opname status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var session struct {
+		ID    string `json:"id"`
+		Items []struct {
+			ID                  string `json:"id"`
+			ItemType            string `json:"item_type"`
+			SystemQuantityMilli int64  `json:"system_quantity_milli"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	counts := ""
+	for _, item := range session.Items {
+		counted := item.SystemQuantityMilli
+		if item.ItemType == "product" {
+			if counted != 15000 {
+				t.Fatalf("product system quantity = %d, want 15000", counted)
+			}
+			counted = 14000
+		}
+		if counts != "" {
+			counts += ","
+		}
+		counts += `{"opname_item_id":"` + item.ID + `","counted_quantity_milli":` + jsonNumber(counted) + `}`
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/opname/"+session.ID+"/counts", warehouse.AccessToken,
+		`{"counts":[`+counts+`]}`); rec.Code != http.StatusOK {
+		t.Fatalf("count opname status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/opname/"+session.ID+"/submit", warehouse.AccessToken, ""); rec.Code != http.StatusOK {
+		t.Fatalf("submit opname status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	// Warehouse cannot approve or post; owner can.
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/opname/"+session.ID+"/approve", warehouse.AccessToken, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("warehouse approve status = %d, want 403", rec.Code)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/opname/"+session.ID+"/approve", owner.AccessToken, ""); rec.Code != http.StatusOK {
+		t.Fatalf("owner approve status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/opname/"+session.ID+"/post", owner.AccessToken, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("post opname status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var posted struct {
+		Status             string `json:"status"`
+		VarianceValueMinor int64  `json:"variance_value_minor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &posted); err != nil {
+		t.Fatal(err)
+	}
+	if posted.Status != "posted" || posted.VarianceValueMinor != -55000 {
+		t.Fatalf("posted opname = %+v, want posted variance -55000", posted)
+	}
+
+	// Journals balance across production, waste, and opname.
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/journals?limit=50", owner.AccessToken, "")
+	var journals struct {
+		Data []struct {
+			Lines []struct {
+				DebitMinor  int64 `json:"debit_minor"`
+				CreditMinor int64 `json:"credit_minor"`
+			} `json:"lines"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &journals); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range journals.Data {
+		debit, credit := int64(0), int64(0)
+		for _, line := range entry.Lines {
+			debit += line.DebitMinor
+			credit += line.CreditMinor
+		}
+		if debit != credit {
+			t.Fatalf("journal not balanced: debit %d credit %d", debit, credit)
+		}
+	}
+}
+
+func jsonNumber(value int64) string {
+	return strconv.FormatInt(value, 10)
+}
+
+func TestCheckoutDeductsRecipeIngredients(t *testing.T) {
+	handler := testHandler()
+	owner := login(t, handler, "owner@demo.mypos.local")
+	cashier := login(t, handler, "cashier@demo.mypos.local")
+
+	rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases", owner.AccessToken,
+		`{"supplier_id":"sup_demo","number":"PO-RAW2","items":[{"item_type":"raw_material","item_id":"raw_demo","quantity_ordered_milli":100000,"unit_cost_minor":100000}]}`)
+	var purchase struct {
+		ID    string `json:"id"`
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &purchase); err != nil {
+		t.Fatal(err)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases/"+purchase.ID+"/receive", owner.AccessToken,
+		`{"idempotency_key":"raw-recv2","items":[{"purchase_item_id":"`+purchase.Items[0].ID+`","quantity_milli":100000}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("receive raw status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	// Made-to-order recipe: 0.5 raw per product, HPP 50000.
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/recipes", owner.AccessToken,
+		`{"product_id":"prd_demo","yield_milli":1000,"deduct_on_sale":true,"activate":true,"items":[{"raw_material_id":"raw_demo","quantity_milli":500}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create recipe status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/shifts", cashier.AccessToken, `{"opening_cash_minor":0}`); rec.Code != http.StatusCreated {
+		t.Fatalf("open shift status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/sales", cashier.AccessToken,
+		`{"idempotency_key":"mto-1","items":[{"product_id":"prd_demo","quantity_milli":2000}],"payments":[{"payment_method_id":"pay_cash_demo","amount_minor":2000000,"tendered_minor":2000000}]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("checkout status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var sale struct {
+		COGSMinor int64 `json:"cogs_minor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sale); err != nil {
+		t.Fatal(err)
+	}
+	if sale.COGSMinor != 100000 {
+		t.Fatalf("COGS = %d, want 100000 from recipe HPP", sale.COGSMinor)
+	}
+	// Raw stock fell by 1 unit, product stock untouched.
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/stock", owner.AccessToken, "")
+	var stock struct {
+		Data []struct {
+			ItemType      string `json:"item_type"`
+			QuantityMilli int64  `json:"quantity_milli"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &stock); err != nil {
+		t.Fatal(err)
+	}
+	for _, balance := range stock.Data {
+		if balance.ItemType == "raw_material" && balance.QuantityMilli != 99000 {
+			t.Fatalf("raw stock = %d, want 99000", balance.QuantityMilli)
+		}
+		if balance.ItemType == "product" && balance.QuantityMilli != 0 {
+			t.Fatalf("product stock = %d, want 0", balance.QuantityMilli)
+		}
 	}
 }

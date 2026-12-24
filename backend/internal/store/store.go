@@ -42,6 +42,10 @@ type Store struct {
 	sales            map[string]domain.Sale
 	saleReturns      []saleReturnRecord
 	sequences        map[string]int64
+	recipes          map[string]domain.Recipe
+	productions      map[string]domain.Production
+	wasteRecords     []domain.WasteRecord
+	opnameSessions   map[string]domain.OpnameSession
 	sequence         int
 }
 

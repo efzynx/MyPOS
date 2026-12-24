@@ -615,3 +615,5 @@ Bagian berikut boleh kosong, dummy, atau TBD pada template dan diisi saat dipaka
 - Inventory is traceable from purchasing: stock only increases when goods are received, every change is an immutable movement, receiving twice with the same idempotency key does not add stock twice, and supplier payable follows the received value.
 
 - Cashiers sell through an atomic checkout that snapshots price, COGS, tax, and brand receipt identity, decreases stock, posts a balanced journal, and cannot be recorded twice on retry. Shifts reconcile expected against counted cash, and voids and returns create reversing documents instead of editing completed sales.
+
+- Processed products carry versioned recipes with COGS and margin, production consumes ingredients and produces finished stock atomically with waste costed separately, waste is recorded with reasons, and stock opname compares physical counts against a cutoff snapshot through submission, owner approval, and posted adjustments. Made-to-order recipes deduct ingredients at checkout.

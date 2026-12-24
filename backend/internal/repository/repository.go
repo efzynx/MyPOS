@@ -99,5 +99,19 @@ type Repository interface {
 	ReturnSale(ctx context.Context, websiteID, saleID, userID, refundKind, reason string, items []domain.ReturnItem) (domain.SaleReturn, error)
 	SalesSummary(ctx context.Context, websiteID string) (domain.SalesSummary, error)
 
+	CreateRecipe(ctx context.Context, websiteID, userID string, recipe domain.Recipe, activate bool) (domain.Recipe, error)
+	Recipes(ctx context.Context, websiteID string, limit, offset int) ([]domain.Recipe, error)
+	RecipeByID(ctx context.Context, websiteID, recipeID string) (domain.Recipe, error)
+	ActivateRecipe(ctx context.Context, websiteID, recipeID string) (domain.Recipe, error)
+	RunProduction(ctx context.Context, websiteID, userID, recipeID, idempotencyKey string, batchesMilli, actualYieldMilli, wasteMilli int64, note string) (domain.Production, error)
+	Productions(ctx context.Context, websiteID string, limit, offset int) ([]domain.Production, error)
+	RecordWaste(ctx context.Context, websiteID, userID, itemType, itemID string, quantityMilli int64, reason string) (domain.WasteRecord, error)
+	WasteRecords(ctx context.Context, websiteID string, limit, offset int) ([]domain.WasteRecord, error)
+	CreateOpname(ctx context.Context, websiteID, userID, note string) (domain.OpnameSession, error)
+	OpnameSessions(ctx context.Context, websiteID string, limit, offset int) ([]domain.OpnameSession, error)
+	OpnameByID(ctx context.Context, websiteID, sessionID string) (domain.OpnameSession, error)
+	CountOpname(ctx context.Context, websiteID, sessionID string, counts map[string]int64) (domain.OpnameSession, error)
+	TransitionOpname(ctx context.Context, websiteID, sessionID, userID, action string) (domain.OpnameSession, error)
+
 	Audit(ctx context.Context, websiteID, userID, action, entityType, entityID string) error
 }

@@ -78,6 +78,29 @@ type JournalLine struct {
 	CreditMinor    int64
 }
 
+type OpnameItem struct {
+	ID                   pgtype.UUID
+	SessionID            pgtype.UUID
+	ItemType             string
+	ItemID               pgtype.UUID
+	SystemQuantityMilli  int64
+	CountedQuantityMilli pgtype.Int8
+	UnitCostMinor        int64
+}
+
+type OpnameSession struct {
+	ID          pgtype.UUID
+	WebsiteID   pgtype.UUID
+	Status      string
+	Note        string
+	CreatedBy   pgtype.UUID
+	ApprovedBy  pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
+	SubmittedAt pgtype.Timestamptz
+	ApprovedAt  pgtype.Timestamptz
+	PostedAt    pgtype.Timestamptz
+}
+
 type PaymentMethod struct {
 	ID        pgtype.UUID
 	WebsiteID pgtype.UUID
@@ -100,6 +123,25 @@ type Product struct {
 	Active     bool
 	CreatedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+}
+
+type Production struct {
+	ID                  pgtype.UUID
+	WebsiteID           pgtype.UUID
+	RecipeID            pgtype.UUID
+	ProductID           pgtype.UUID
+	BatchesMilli        int64
+	PlannedYieldMilli   int64
+	ActualYieldMilli    int64
+	WasteMilli          int64
+	IngredientCostMinor int64
+	AdditionalCostMinor int64
+	WasteCostMinor      int64
+	UnitCostMinor       int64
+	IdempotencyKey      string
+	Note                string
+	CreatedBy           pgtype.UUID
+	CreatedAt           pgtype.Timestamptz
 }
 
 type Purchase struct {
@@ -164,6 +206,27 @@ type RawMaterial struct {
 	Active    bool
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+}
+
+type Recipe struct {
+	ID                  pgtype.UUID
+	WebsiteID           pgtype.UUID
+	ProductID           pgtype.UUID
+	Version             int32
+	Status              string
+	YieldMilli          int64
+	AdditionalCostMinor int64
+	DeductOnSale        bool
+	Note                string
+	CreatedBy           pgtype.UUID
+	CreatedAt           pgtype.Timestamptz
+}
+
+type RecipeItem struct {
+	ID            pgtype.UUID
+	RecipeID      pgtype.UUID
+	RawMaterialID pgtype.UUID
+	QuantityMilli int64
 }
 
 type Sale struct {
@@ -334,6 +397,18 @@ type User struct {
 	UpdatedAt    pgtype.Timestamptz
 	Phone        string
 	Locale       string
+}
+
+type WasteRecord struct {
+	ID            pgtype.UUID
+	WebsiteID     pgtype.UUID
+	ItemType      string
+	ItemID        pgtype.UUID
+	QuantityMilli int64
+	ValueMinor    int64
+	Reason        string
+	CreatedBy     pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
 }
 
 type Website struct {
