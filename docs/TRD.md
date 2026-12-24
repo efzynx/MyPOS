@@ -1,0 +1,126 @@
+# MyPOS Technical Requirements
+
+MyPOS is a reusable POS, inventory, and accounting template. A new client project should start from this core, then adjust the brand, website, enabled modules, seed data, and business rules. Client-specific details may stay empty, dummy, placeholder, or TBD until that client is defined.
+
+This document records the technical decisions that implementation must follow. Product scope and business behavior live in [PRD.md](PRD.md). System boundaries and deployment details are expanded in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Locked stack
+
+The backend is a standalone Go API backed by PostgreSQL. The proposed backend pieces are `chi` or the Go standard library, `pgx`, `sqlc`, `goose`, and OpenAPI.
+
+The web client is a separate Next.js application written in TypeScript. The Android client uses Kotlin and Jetpack Compose. Web and mobile consume the same backend API.
+
+The backend owns business rules, authorization, tenant isolation, transactions, stock changes, cost of goods sold, journals, and report consistency. Web and mobile must not connect to PostgreSQL directly or maintain a second authoritative copy of business calculations.
+
+Do not move the backend into Next.js route handlers or server actions. Do not add Rust, Tauri, Svelte, Capacitor, React Native, or another application stack without explicit maintainer approval.
+
+## Websites, brands, and tenant isolation
+
+One core may serve many websites or stores. Each website has one active brand configuration. Brand name, website name, slug or domain, initials or logo, accent color, tagline, address, phone or WhatsApp, email, receipt header, and receipt footer come from centralized configuration.
+
+Operational data belongs to a website and must be isolated by `website_id`. The backend must enforce that isolation on every read and write. Hiding a menu in a client is not authorization.
+
+Roles are owner, warehouse admin, and cashier unless the PRD changes them. Authorization is checked in the backend for the authenticated user, role, website, record ownership, and state transition.
+
+## API contract
+
+OpenAPI is the contract between the backend, web, and mobile. Public routes are versioned, for example `/api/v1`. Request, response, pagination, filtering, sorting, and error formats stay consistent across modules.
+
+The backend validates tenant, role, ownership, state, quantity, price, discount, payment state, and all other input. Client-supplied totals, cost of goods sold, stock balances, journal amounts, roles, and `website_id` values are never trusted without backend verification.
+
+API errors use stable error codes with an English fallback message. Web and mobile localize the message shown to the user from the error code.
+
+An API change updates OpenAPI, backend tests, and affected clients in the same change or in an explicitly sequenced set of changes. A breaking change needs a new API version or an approved migration path.
+
+## Transactions and data consistency
+
+A completed sale is recorded once. It updates stock, cash or receivable, revenue, cost of goods sold, shift totals, journal entries, dashboards, and reports consistently.
+
+Financial and inventory mutations are transactional. A partial write that leaves stock, cash, receivable, or journal state inconsistent is a defect. Journal entries must balance, with total debit equal to total credit.
+
+Money, quantity, tax, discount, and rounding rules must be explicit and tested. Authoritative money calculations must not use floating-point arithmetic.
+
+Stock changes must be auditable. Use append-only mutation records and approved adjustments instead of silently overwriting stock balances. Transaction creation and synchronization operations that can be retried require idempotency keys.
+
+Negative stock, returns, refunds, cancellations, recipe consumption, production output, and waste follow the active client configuration and PRD rules. Template placeholders marked TBD must not be turned into final policy by guesswork.
+
+## Offline work and synchronization
+
+Offline operations are stored durably on the device and placed in an outbox or equivalent queue. Retrying synchronization must not duplicate transactions, stock mutations, payments, or journal entries.
+
+The exact offline depth is a client decision. The template must keep the synchronization boundary explicit so a client that needs full cashier offline work does not require a redesign of transaction identity, idempotency, conflict handling, or recovery.
+
+## Language support
+
+The application supports English (`en`) and Indonesian (`id`). English is the template default. Indonesian must be complete, not a partial translation.
+
+Users can change the application language, and the choice is stored per user or device. A website or client may set the starting language through brand or website configuration, but the user can still change it.
+
+All user-facing web and mobile text comes from language resources. This includes navigation, buttons, form labels, validation messages, dialogs, notifications, reports, and default receipt text. Brand names, product names, addresses, and other client-entered content are not translated automatically.
+
+Every new language key is added to both `en` and `id` in the same change. One language must not silently fall back to text from the other. Dates, numbers, currency, and time zones follow locale and website configuration.
+
+Repository documentation, branch names, commit messages, pull request text, review comments, file names, code identifiers, and code comments use English. Personal communication with the maintainer uses Indonesian. `AGENTS.md` may remain in Indonesian because it is the maintainer's personal working guide.
+
+## Web and mobile clients
+
+The web client must work well on phones, tablets, and desktops. POS and operational screens remain usable on small Android phones and tablets. Operational screens handle loading, empty, error, offline, permission-denied, and success states.
+
+The Android client is designed first for tablets while keeping phone layouts usable. Local persistence, synchronization, printer, scanner, and cash drawer support must be defined in the PRD, this TRD, architecture, and tests before they are claimed as supported.
+
+Hardware integrations sit behind clear interfaces so a client can use different devices without rewriting POS flows. Critical mobile flows require verification on a real Android device. A green CI build alone is not device verification.
+
+## Code and documentation style
+
+Headings and prose should sound like a person wrote them. Name the subject directly and avoid stiff document-template phrasing. Use bullets only when a list is genuinely easier to read.
+
+Code should be understandable without depending on comments. Use clear names and responsibilities. Comments are sparse and explain only a non-obvious reason, business constraint, external limitation, workaround, or security and consistency decision. Do not comment every line or block, repeat what the code already says, or add file headers, banners, and section dividers that carry no information.
+
+## Testing requirements
+
+Follow [TESTING.md](TESTING.md). Testing covers Go unit tests, PostgreSQL integration tests, OpenAPI contract tests, database migrations, web component and Playwright tests, Kotlin unit tests, Compose UI tests, and instrumented Android tests.
+
+Testing also covers English and Indonesian language-key parity, language switching, date, number, and currency formatting, offline synchronization, retry, duplication, conflict, recovery, tenant isolation, security, accessibility, and phone, tablet, and desktop layouts. Printer, scanner, and cash drawer behavior is tested when those integrations are in scope.
+
+The critical end-to-end path is purchase or stock receipt, stock mutation, optional recipe or production flow, POS sale, payment or receivable, cost of goods sold, journal entry, dashboard, and report reconciliation.
+
+## Session close requirements
+
+Every work session ends by updating the PRD and this TRD. This applies when the maintainer says the session is finished, the day's work is done, they are going to sleep, work continues tomorrow, or gives another clear sign that the session is ending.
+
+Use the canonical [PRD.md](PRD.md) and this file. Do not create a new PRD or TRD file for each session. Update the main content when decisions change, then add a dated session note to both documents.
+
+The PRD session note records product decisions, scope, business rules, acceptance criteria, placeholder or TBD changes, completed work, and decisions still waiting on the maintainer or client.
+
+The TRD session note records architecture and stack decisions, API and data changes, security, tenant isolation, language support, synchronization, hardware, deployment, testing, verification results, technical risks, and the next technical step.
+
+Update the roadmap, testing document, architecture document, and README at session close when the session affects them. Session notes must separate completed work, verified work, unverified work, blockers, and proposals. Plans and placeholders must not be written as implemented features.
+
+After the documents are updated, commit and push them when the maintainer has authorized pushing that work. If push approval is still required, request it and make the push status clear before calling the session properly closed.
+
+## Open technical decisions
+
+These items remain client configuration or TBD until a client scope defines them:
+
+- Raw-material flow, recipe consumption, production, and waste handling.
+- Inventory costing method and negative-stock policy.
+- Return, refund, and cancellation policy.
+- Payment methods, receivable terms, and supplier payment terms.
+- Tax and rounding rules.
+- Printer, scanner, and cash drawer hardware.
+- Required offline depth.
+- Domain arrangement per website or store.
+- Branch and warehouse structure.
+- Chart of accounts.
+
+## Session notes
+
+### 2026-12-24
+
+- The reusable client-template direction was confirmed. MyPOS should not start from zero for each client, and unresolved business details may remain dummy, placeholder, or TBD.
+- The stack was locked: standalone Go and PostgreSQL backend, separate Next.js TypeScript web client, and Kotlin Jetpack Compose Android client using the same API.
+- The template identity was made general, with neutral MyPOS brand presets instead of presets tied to one business field.
+- Language rules were defined: personal communication in Indonesian, repository work in English, and complete English and Indonesian application localization with English as the default.
+- Writing rules were defined: natural headings and prose, no stiff document-template phrasing, and sparse code comments that explain only non-obvious reasons or constraints.
+- The session-close rule was added: every session ends by updating the canonical PRD and TRD, plus any affected roadmap, testing, architecture, or README content.
+- No application code has been implemented yet. The repository currently contains planning and guidance documents.

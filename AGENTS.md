@@ -12,6 +12,7 @@ Sebelum mengerjakan fitur, baca bagian yang relevan dari dokumen berikut.
 
 - [README.md](README.md) menjelaskan tujuan template, stack yang sudah dikunci, struktur repo, dan cara memakainya untuk client baru.
 - [PRD.md](docs/PRD.md) berisi kebutuhan produk, peran pengguna, ruang lingkup, modul, aturan bisnis, perhitungan, keamanan, dan acceptance criteria.
+- [TRD.md](docs/TRD.md) berisi kebutuhan teknis, batas sistem, kontrak API, model data, keamanan, bahasa aplikasi, sinkronisasi, deployment, dan catatan teknis setiap sesi.
 - [ROADMAP.md](docs/ROADMAP.md) berisi urutan pembangunan, deliverable backend, web, dan mobile, dependensi, milestone, dan exit criteria.
 - [TESTING.md](docs/TESTING.md) berisi strategi testing, matriks modul, skenario kritis, CI gates, dan release checklist.
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) menjelaskan batas backend, web, dan mobile, kontrak API, tenant, idempotency, sinkronisasi, deployment, backup, dan observability.
@@ -129,6 +130,22 @@ Perubahan backend, web, dan mobile dikoordinasikan lewat kontrak API. Commit mes
 Jangan commit secret, kredensial, token, private key, data produksi, atau data client. Jangan commit hasil build, database lokal, file sementara, atau aset biner besar tanpa persetujuan maintainer mengenai lokasi dan tujuannya.
 
 Jaga pekerjaan kontributor lain. Jangan menulis ulang atau menghapus perubahan orang lain hanya untuk mempermudah tugas sendiri. Sebelum melaporkan selesai, jalankan test dan pemeriksaan yang relevan, lihat diff-nya, lalu sampaikan apa yang sudah diverifikasi dan apa yang belum.
+
+## Penutup sesi
+
+Setiap sesi kerja harus ditutup dengan memperbarui PRD dan TRD. Aturan ini berlaku ketika maintainer mengatakan sesi selesai, pekerjaan hari itu selesai, ingin tidur, lanjut besok, atau memberi tanda lain bahwa sesi akan berakhir. Jangan menunggu diminta lagi dan jangan hanya mengandalkan PRD yang sudah ada.
+
+Gunakan file utama yang sama, yaitu [PRD.md](docs/PRD.md) dan [TRD.md](docs/TRD.md). Jangan membuat file PRD atau TRD baru untuk setiap sesi. Perbarui isi utamanya bila keputusan berubah, lalu tambahkan catatan sesi bertanggal di kedua file agar riwayatnya tetap bisa dibaca.
+
+PRD mencatat sisi produk: keputusan ruang lingkup, perilaku pengguna, aturan bisnis, perhitungan, acceptance criteria, placeholder atau TBD yang berubah, pekerjaan yang selesai, dan hal yang masih menunggu keputusan maintainer atau client.
+
+TRD mencatat sisi teknis: keputusan arsitektur dan stack, kontrak API, model data, keamanan, isolasi tenant, bahasa aplikasi, sinkronisasi offline, perangkat keras, deployment, testing, hasil verifikasi, risiko teknis, dan langkah teknis berikutnya.
+
+Roadmap, testing, architecture, dan README juga diperbarui pada penutup sesi bila keputusan sesi itu memengaruhinya. Catatan sesi harus membedakan hal yang sudah selesai, sudah diverifikasi, belum diverifikasi, terhalang, dan masih berupa usulan. Jangan menulis rencana atau placeholder seolah-olah sudah diimplementasikan.
+
+PRD dan TRD ditulis dalam Bahasa Inggris mengikuti aturan bahasa repo. Ringkasan penutup untuk maintainer tetap memakai Bahasa Indonesia. Setelah dokumen diperbarui, commit dan push perubahan tersebut bila maintainer sudah mengizinkan push untuk pekerjaan itu. Bila push masih membutuhkan persetujuan, minta persetujuan tersebut dan jangan menyatakan sesi sudah tertutup rapi sebelum status push-nya jelas.
+
+Laporan penutup sesi menyebutkan file yang diperbarui, keputusan penting, hasil verifikasi, hal yang belum selesai, langkah berikutnya, serta commit bila sudah dipush.
 
 ## Kapan pekerjaan dianggap selesai
 

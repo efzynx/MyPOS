@@ -22,6 +22,7 @@ Komponen backend yang diusulkan adalah `chi` atau standard library Go, `pgx`, `s
 ├── README.md
 └── docs/
     ├── PRD.md
+    ├── TRD.md
     ├── ROADMAP.md
     ├── TESTING.md
     └── ARCHITECTURE.md
@@ -31,6 +32,7 @@ Komponen backend yang diusulkan adalah `chi` atau standard library Go, `pgx`, `s
 
 - [AGENTS.md](AGENTS.md): aturan kerja agent, batas arsitektur, aturan template dan client, integritas data, API, testing, workflow, dan definition of done.
 - [PRD](docs/PRD.md): kebutuhan produk, peran, scope, modul, aturan bisnis, perhitungan, keamanan, dan acceptance criteria.
+- [TRD](docs/TRD.md): kebutuhan teknis, stack, API, data, keamanan, bahasa aplikasi, sinkronisasi, testing, dan catatan teknis setiap sesi.
 - [Roadmap](docs/ROADMAP.md): fase pembangunan, deliverable backend, web, dan mobile, dependensi, milestone, serta exit criteria.
 - [Testing](docs/TESTING.md): strategi dan jenis testing per layer, matriks modul, skenario kritis, CI gates, dan release checklist.
 - [Architecture](docs/ARCHITECTURE.md): batas backend, web, dan mobile, kontrak API, tenant, idempotency, sinkronisasi, deployment, backup, dan observability.
