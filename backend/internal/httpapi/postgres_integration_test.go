@@ -146,4 +146,61 @@ func TestPostgresFoundationFlow(t *testing.T) {
 	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/purchases/"+purchase.ID+"/payments", owner.AccessToken, `{"amount_minor":65000}`); rec.Code != http.StatusCreated {
 		t.Fatalf("payment status = %d, body = %s", rec.Code, rec.Body.String())
 	}
+
+	// POS flow against PostgreSQL: cashier shift, checkout, replay, close.
+	pgCashier := login(t, handler, "cashier@demo.mypos.local")
+	methodsRec := request(handler, http.MethodGet, "/api/v1/websites/"+websiteID+"/payment-methods", owner.AccessToken, "")
+	var methods struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(methodsRec.Body.Bytes(), &methods); err != nil || len(methods.Data) == 0 {
+		t.Fatalf("payment methods missing: %v %s", err, methodsRec.Body.String())
+	}
+	shiftRec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/shifts", pgCashier.AccessToken, `{"opening_cash_minor":50000}`)
+	if shiftRec.Code != http.StatusCreated {
+		t.Fatalf("open shift status = %d, body = %s", shiftRec.Code, shiftRec.Body.String())
+	}
+	var shift struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(shiftRec.Body.Bytes(), &shift); err != nil {
+		t.Fatal(err)
+	}
+	// Seed product price is 1000000 minor and tax was enabled above at
+	// 1100 bps, so one unit totals 1110000 minor.
+	checkoutBody := `{"idempotency_key":"pg-sale-1","items":[{"product_id":"` + products.Data[0].ID + `","quantity_milli":1000}],"payments":[{"payment_method_id":"` + methods.Data[0].ID + `","amount_minor":1110000,"tendered_minor":1110000}]}`
+	saleRec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/sales", pgCashier.AccessToken, checkoutBody)
+	if saleRec.Code != http.StatusCreated {
+		t.Fatalf("checkout status = %d, body = %s", saleRec.Code, saleRec.Body.String())
+	}
+	var sale struct {
+		Number     string `json:"number"`
+		TotalMinor int64  `json:"total_minor"`
+		COGSMinor  int64  `json:"cogs_minor"`
+	}
+	if err := json.Unmarshal(saleRec.Body.Bytes(), &sale); err != nil {
+		t.Fatal(err)
+	}
+	if sale.TotalMinor != 1110000 || sale.COGSMinor != 6500 || sale.Number == "" {
+		t.Fatalf("sale = %+v, want total 1110000 cogs 6500 with number", sale)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/sales", pgCashier.AccessToken, checkoutBody); rec.Code != http.StatusOK {
+		t.Fatalf("replay checkout status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	closeRec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/shifts/"+shift.ID+"/close", pgCashier.AccessToken, `{"counted_cash_minor":1160000}`)
+	if closeRec.Code != http.StatusOK {
+		t.Fatalf("close shift status = %d, body = %s", closeRec.Code, closeRec.Body.String())
+	}
+	var closed struct {
+		ExpectedCashMinor int64 `json:"expected_cash_minor"`
+		VarianceMinor     int64 `json:"variance_minor"`
+	}
+	if err := json.Unmarshal(closeRec.Body.Bytes(), &closed); err != nil {
+		t.Fatal(err)
+	}
+	if closed.ExpectedCashMinor != 1160000 || closed.VarianceMinor != 0 {
+		t.Fatalf("closed shift = %+v, want expected 1160000 variance 0", closed)
+	}
 }

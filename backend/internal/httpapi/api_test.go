@@ -626,3 +626,200 @@ func TestInventoryPurchaseFlow(t *testing.T) {
 		t.Fatalf("other website stock status = %d, want 404", rec.Code)
 	}
 }
+
+func TestPOSCheckoutShiftFlow(t *testing.T) {
+	handler := testHandler()
+	owner := login(t, handler, "owner@demo.mypos.local")
+	cashier := login(t, handler, "cashier@demo.mypos.local")
+	warehouse := login(t, handler, "warehouse@demo.mypos.local")
+
+	// Stock up: buy and receive 10 dummy products at 600000 minor.
+	rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases", owner.AccessToken,
+		`{"supplier_id":"sup_demo","number":"PO-POS","items":[{"item_type":"product","item_id":"prd_demo","quantity_ordered_milli":10000,"unit_cost_minor":600000}]}`)
+	var purchase struct {
+		ID    string `json:"id"`
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &purchase); err != nil {
+		t.Fatal(err)
+	}
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases/"+purchase.ID+"/receive", owner.AccessToken,
+		`{"idempotency_key":"pos-recv","items":[{"purchase_item_id":"`+purchase.Items[0].ID+`","quantity_milli":10000}]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("receive status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// Warehouse cannot run the register.
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/shifts", warehouse.AccessToken, `{"opening_cash_minor":0}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("warehouse shift status = %d, want 403", rec.Code)
+	}
+
+	// Checkout without an open shift is rejected by default settings.
+	checkoutBody := `{"idempotency_key":"sale-1","discount_minor":200000,"items":[{"product_id":"prd_demo","quantity_milli":2000}],"payments":[{"payment_method_id":"pay_cash_demo","amount_minor":1800000,"tendered_minor":2000000}]}`
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/sales", cashier.AccessToken, checkoutBody); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("checkout without shift status = %d, want 422", rec.Code)
+	}
+
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/shifts", cashier.AccessToken, `{"opening_cash_minor":50000}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("open shift status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var shift struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &shift); err != nil {
+		t.Fatal(err)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/shifts", cashier.AccessToken, `{"opening_cash_minor":0}`); rec.Code != http.StatusConflict {
+		t.Fatalf("second shift status = %d, want 409", rec.Code)
+	}
+
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/sales", cashier.AccessToken, checkoutBody)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("checkout status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var sale struct {
+		ID         string `json:"id"`
+		Number     string `json:"number"`
+		TotalMinor int64  `json:"total_minor"`
+		COGSMinor  int64  `json:"cogs_minor"`
+		BrandName  string `json:"brand_name"`
+		Items      []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+		Payments []struct {
+			ChangeMinor int64 `json:"change_minor"`
+		} `json:"payments"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sale); err != nil {
+		t.Fatal(err)
+	}
+	if sale.TotalMinor != 1800000 || sale.COGSMinor != 1200000 || sale.Payments[0].ChangeMinor != 200000 || sale.Number == "" || sale.BrandName == "" {
+		t.Fatalf("sale = %+v", sale)
+	}
+
+	// Replay must not decrement stock or create a second sale.
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/sales", cashier.AccessToken, checkoutBody); rec.Code != http.StatusOK {
+		t.Fatalf("replay checkout status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/catalog", cashier.AccessToken, "")
+	var catalog struct {
+		Data []struct {
+			ProductID      string `json:"product_id"`
+			AvailableMilli int64  `json:"available_milli"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Data) != 1 || catalog.Data[0].AvailableMilli != 8000 {
+		t.Fatalf("catalog after sale = %+v, want 8000 milli available", catalog.Data)
+	}
+
+	// Payment mismatch and insufficient stock are rejected.
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/sales", cashier.AccessToken,
+		`{"idempotency_key":"sale-2","items":[{"product_id":"prd_demo","quantity_milli":1000}],"payments":[{"payment_method_id":"pay_cash_demo","amount_minor":1}]}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("payment mismatch status = %d, want 422", rec.Code)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/sales", cashier.AccessToken,
+		`{"idempotency_key":"sale-3","items":[{"product_id":"prd_demo","quantity_milli":99000}],"payments":[{"payment_method_id":"pay_cash_demo","amount_minor":99000000}]}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("insufficient stock status = %d, want 422", rec.Code)
+	}
+
+	// Return one unit: refund follows the discounted share, stock returns.
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/sales/"+sale.ID+"/returns", cashier.AccessToken,
+		`{"refund_kind":"cash","reason":"customer return","items":[{"sale_item_id":"`+sale.Items[0].ID+`","quantity_milli":1000}]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("return status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var saleReturn struct {
+		RefundMinor int64 `json:"refund_minor"`
+		Sale        struct {
+			Status string `json:"status"`
+		} `json:"sale"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &saleReturn); err != nil {
+		t.Fatal(err)
+	}
+	if saleReturn.RefundMinor != 900000 || saleReturn.Sale.Status != "partially_returned" {
+		t.Fatalf("return = %+v, want refund 900000 partially_returned", saleReturn)
+	}
+
+	// Cash out, then close: expected = 50000 + 1800000 - 900000 - 10000.
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/shifts/"+shift.ID+"/cash-movements", cashier.AccessToken,
+		`{"movement_type":"cash_out","amount_minor":10000,"reason":"petty cash"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("cash movement status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/shifts/"+shift.ID+"/close", cashier.AccessToken,
+		`{"counted_cash_minor":900000}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("close with variance and no note status = %d, want 422", rec.Code)
+	}
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/shifts/"+shift.ID+"/close", cashier.AccessToken,
+		`{"counted_cash_minor":940000}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("close shift status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var closed struct {
+		ExpectedCashMinor int64 `json:"expected_cash_minor"`
+		VarianceMinor     int64 `json:"variance_minor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &closed); err != nil {
+		t.Fatal(err)
+	}
+	if closed.ExpectedCashMinor != 940000 || closed.VarianceMinor != 0 {
+		t.Fatalf("closed shift = %+v, want expected 940000 variance 0", closed)
+	}
+
+	// Journals balance across purchasing, sale, and return.
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/journals?limit=50", owner.AccessToken, "")
+	var journals struct {
+		Data []struct {
+			Lines []struct {
+				DebitMinor  int64 `json:"debit_minor"`
+				CreditMinor int64 `json:"credit_minor"`
+			} `json:"lines"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &journals); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range journals.Data {
+		debit, credit := int64(0), int64(0)
+		for _, line := range entry.Lines {
+			debit += line.DebitMinor
+			credit += line.CreditMinor
+		}
+		if debit != credit {
+			t.Fatalf("journal not balanced: debit %d credit %d", debit, credit)
+		}
+	}
+
+	// Void is owner-only and restores stock through a reversal.
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/sales/"+sale.ID+"/void", cashier.AccessToken, `{"reason":"mistake"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("cashier void status = %d, want 403", rec.Code)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/sales/"+sale.ID+"/void", owner.AccessToken, `{"reason":"mistake"}`); rec.Code != http.StatusOK {
+		t.Fatalf("owner void status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/catalog", owner.AccessToken, "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if catalog.Data[0].AvailableMilli != 10000 {
+		t.Fatalf("catalog after void = %+v, want 10000 milli available", catalog.Data)
+	}
+
+	// Sales summary excludes the voided sale.
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/sales-summary", owner.AccessToken, "")
+	var summary struct {
+		SalesCount int `json:"sales_count"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.SalesCount != 0 {
+		t.Fatalf("sales summary count = %d, want 0 after void", summary.SalesCount)
+	}
+}

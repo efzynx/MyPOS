@@ -5,23 +5,32 @@ import { brandPresets, defaultBrand } from "@/lib/brand";
 import { dictionaries, Locale } from "@/lib/i18n";
 import {
   Brand,
+  CatalogItem,
+  checkout,
+  closeShift,
   createPaymentMethod,
   createPurchase,
   createWebsiteUser,
   getBrand,
+  getCurrentShift,
   getInventorySummary,
   getSettings,
   InventorySummary,
   listMasterData,
+  listCatalog,
   listPaymentMethods,
   listPurchases,
+  listSales,
   listStock,
   listWebsiteUsers,
   login,
   logout,
+  openShift,
   payPurchase,
   Purchase,
   receivePurchase,
+  Sale,
+  Shift,
   refreshSession,
   Session,
   PaymentMethod,
@@ -59,6 +68,12 @@ export default function HomePage() {
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([]);
   const [catalog, setCatalog] = useState<Array<{ id: string; name: string; itemType: string }>>([]);
   const [newPurchase, setNewPurchase] = useState({ supplierId: "", itemKey: "", quantity: "1", unitCost: "0" });
+  const [catalogItems, setCatalogItems] = useState<CatalogItem[]>([]);
+  const [cart, setCart] = useState<Record<string, number>>({});
+  const [currentShift, setCurrentShift] = useState<Shift | null>(null);
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [lastSale, setLastSale] = useState<Sale | null>(null);
+  const [posForm, setPosForm] = useState({ discount: "0", paymentMethodId: "", tendered: "0", openingCash: "0", countedCash: "0", note: "" });
   const website = websites[0];
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const t = dictionaries[locale];
@@ -171,6 +186,15 @@ export default function HomePage() {
         setStock([]);
         setPurchases([]);
       }
+      try {
+        setCatalogItems((await listCatalog(currentWebsite.id, session.access_token)).data);
+        setCurrentShift((await getCurrentShift(currentWebsite.id, session.access_token)).shift);
+        setSales((await listSales(currentWebsite.id, session.access_token)).data);
+      } catch {
+        setCatalogItems([]);
+        setCurrentShift(null);
+        setSales([]);
+      }
     }
     // Refresh shortly before the access token expires so the session
     // continues without asking for the password again.
@@ -245,6 +269,73 @@ export default function HomePage() {
   }
 
 
+
+
+  const cartEntries = Object.entries(cart).filter(([, quantity]) => quantity > 0);
+  const cartSubtotal = cartEntries.reduce((sum, [productId, quantity]) => {
+    const item = catalogItems.find((entry) => entry.product_id === productId);
+    return sum + (item ? item.price_minor * quantity : 0);
+  }, 0);
+  const cartTotal = Math.max(0, cartSubtotal - Number(posForm.discount || 0));
+
+  async function reloadPOS() {
+    if (!website || !accessToken) return;
+    setCatalogItems((await listCatalog(website.id, accessToken)).data);
+    setCurrentShift((await getCurrentShift(website.id, accessToken)).shift);
+    setSales((await listSales(website.id, accessToken)).data);
+  }
+
+  async function onOpenShift(event: FormEvent) {
+    event.preventDefault();
+    if (!website) return;
+    try {
+      setCurrentShift(await openShift(website.id, Number(posForm.openingCash), accessToken));
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+  async function onCloseShift(event: FormEvent) {
+    event.preventDefault();
+    if (!website || !currentShift) return;
+    try {
+      await closeShift(website.id, currentShift.id, Number(posForm.countedCash), posForm.note, accessToken);
+      setCurrentShift(null);
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+  async function onCheckout(event: FormEvent) {
+    event.preventDefault();
+    if (!website || cartEntries.length === 0) return;
+    try {
+      const sale = await checkout(
+        website.id,
+        {
+          discount_minor: Number(posForm.discount || 0),
+          items: cartEntries.map(([productId, quantity]) => ({
+            product_id: productId,
+            quantity_milli: quantity * 1000,
+          })),
+          payments: [{
+            payment_method_id: posForm.paymentMethodId,
+            amount_minor: cartTotal,
+            tendered_minor: Number(posForm.tendered || 0),
+          }],
+        },
+        accessToken,
+      );
+      setLastSale(sale);
+      setCart({});
+      await reloadPOS();
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
 
   async function reloadInventory() {
     if (!website || !accessToken) return;
@@ -479,6 +570,113 @@ export default function HomePage() {
           </section>
 
 
+
+
+          {website && accessToken ? (
+            <section className="section panel">
+              <h2>{t.pos}</h2>
+              <h3>{t.shift}</h3>
+              {currentShift ? (
+                <>
+                  <dl className="meta-grid">
+                    <div className="meta-item"><dt>{t.openingCash}</dt><dd>{currentShift.opening_cash_minor}</dd></div>
+                    <div className="meta-item"><dt>{t.cashSales}</dt><dd>{currentShift.cash_sales_minor}</dd></div>
+                    <div className="meta-item"><dt>{t.expectedCash}</dt><dd>{currentShift.expected_cash_minor}</dd></div>
+                  </dl>
+                  <form onSubmit={onCloseShift} className="form">
+                    <div className="field">
+                      <label htmlFor="counted-cash">{t.countedCash}</label>
+                      <input id="counted-cash" type="number" min="0" value={posForm.countedCash} onChange={(event) => setPosForm({ ...posForm, countedCash: event.target.value })} required />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="shift-note">{t.note}</label>
+                      <input id="shift-note" value={posForm.note} onChange={(event) => setPosForm({ ...posForm, note: event.target.value })} />
+                    </div>
+                    <button className="button" type="submit">{t.closeShift}</button>
+                  </form>
+                </>
+              ) : (
+                <form onSubmit={onOpenShift} className="form">
+                  <p>{t.noOpenShift}</p>
+                  <div className="field">
+                    <label htmlFor="opening-cash">{t.openingCash}</label>
+                    <input id="opening-cash" type="number" min="0" value={posForm.openingCash} onChange={(event) => setPosForm({ ...posForm, openingCash: event.target.value })} required />
+                  </div>
+                  <button className="button" type="submit">{t.openShift}</button>
+                </form>
+              )}
+              <h3>{t.catalog}</h3>
+              <ul>
+                {catalogItems.map((item) => (
+                  <li key={item.product_id}>
+                    {item.name} ({item.sku}) - {item.price_minor}
+                    {item.track_stock ? ` - ${t.available}: ${item.available_milli / 1000}` : ""}
+                    <button className="button" type="button" onClick={() => setCart({ ...cart, [item.product_id]: (cart[item.product_id] ?? 0) + 1 })}>{t.addToCart}</button>
+                  </li>
+                ))}
+              </ul>
+              <h3>{t.cart}</h3>
+              <ul>
+                {cartEntries.map(([productId, quantity]) => {
+                  const item = catalogItems.find((entry) => entry.product_id === productId);
+                  return (
+                    <li key={productId}>
+                      {item?.name} x {quantity} - {(item?.price_minor ?? 0) * quantity}
+                      <button className="button" type="button" onClick={() => setCart({ ...cart, [productId]: Math.max(0, quantity - 1) })}>-</button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <form onSubmit={onCheckout} className="form">
+                <div className="field">
+                  <label htmlFor="pos-discount">{t.discount}</label>
+                  <input id="pos-discount" type="number" min="0" value={posForm.discount} onChange={(event) => setPosForm({ ...posForm, discount: event.target.value })} />
+                </div>
+                <div className="field">
+                  <label htmlFor="pos-payment">{t.paymentMethods}</label>
+                  <select id="pos-payment" value={posForm.paymentMethodId} onChange={(event) => setPosForm({ ...posForm, paymentMethodId: event.target.value })} required>
+                    <option value="" />
+                    {payments.filter((method) => method.active).map((method) => (
+                      <option key={method.id} value={method.id}>{method.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="pos-tendered">{t.tendered}</label>
+                  <input id="pos-tendered" type="number" min="0" value={posForm.tendered} onChange={(event) => setPosForm({ ...posForm, tendered: event.target.value })} />
+                </div>
+                <p>{t.salesTotal}: {cartTotal}</p>
+                <button className="button" type="submit">{t.checkout}</button>
+              </form>
+              {lastSale ? (
+                <>
+                  <h3>{t.receipt}</h3>
+                  <div className="panel">
+                    <p><strong>{lastSale.brand_name}</strong></p>
+                    {lastSale.receipt_header ? <p>{lastSale.receipt_header}</p> : null}
+                    <p>{lastSale.number} - {lastSale.cashier_name}</p>
+                    <ul>
+                      {lastSale.items.map((item) => (
+                        <li key={item.id}>{item.product_name} x {item.quantity_milli / 1000} - {item.line_total_minor}</li>
+                      ))}
+                    </ul>
+                    <p>{t.discount}: {lastSale.discount_minor}</p>
+                    <p>{t.salesTotal}: {lastSale.total_minor}</p>
+                    {lastSale.payments.map((payment, index) => (
+                      <p key={index}>{payment.kind}: {payment.amount_minor} - {t.change}: {payment.change_minor}</p>
+                    ))}
+                    {lastSale.receipt_footer ? <p>{lastSale.receipt_footer}</p> : null}
+                  </div>
+                </>
+              ) : null}
+              <h3>{t.salesHistory}</h3>
+              <ul>
+                {sales.map((sale) => (
+                  <li key={sale.id}>{sale.number} - {sale.status} - {sale.total_minor} - {sale.cashier_name}</li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
           {website && summary ? (
             <section className="section panel">

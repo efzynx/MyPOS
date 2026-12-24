@@ -339,3 +339,136 @@ func MovingAverageCost(balanceQuantityMilli, balanceAverageCostMinor, receivedQu
 	totalValue := balanceQuantityMilli*balanceAverageCostMinor + receivedQuantityMilli*receivedUnitCostMinor
 	return totalValue / totalQuantity
 }
+
+type CatalogItem struct {
+	ProductID      string `json:"product_id"`
+	SKU            string `json:"sku"`
+	Name           string `json:"name"`
+	CategoryID     string `json:"category_id,omitempty"`
+	PriceMinor     int64  `json:"price_minor"`
+	TrackStock     bool   `json:"track_stock"`
+	AvailableMilli int64  `json:"available_milli"`
+}
+
+type Shift struct {
+	ID                string     `json:"id"`
+	WebsiteID         string     `json:"website_id"`
+	UserID            string     `json:"user_id"`
+	UserName          string     `json:"user_name"`
+	Status            string     `json:"status"`
+	OpeningCashMinor  int64      `json:"opening_cash_minor"`
+	CashSalesMinor    int64      `json:"cash_sales_minor"`
+	NonCashSalesMinor int64      `json:"non_cash_sales_minor"`
+	CashRefundsMinor  int64      `json:"cash_refunds_minor"`
+	CashInMinor       int64      `json:"cash_in_minor"`
+	CashOutMinor      int64      `json:"cash_out_minor"`
+	ExpectedCashMinor int64      `json:"expected_cash_minor"`
+	CountedCashMinor  *int64     `json:"counted_cash_minor,omitempty"`
+	VarianceMinor     *int64     `json:"variance_minor,omitempty"`
+	Note              string     `json:"note"`
+	OpenedAt          time.Time  `json:"opened_at"`
+	ClosedAt          *time.Time `json:"closed_at,omitempty"`
+}
+
+type SaleItem struct {
+	ID                    string `json:"id"`
+	ProductID             string `json:"product_id"`
+	ProductName           string `json:"product_name"`
+	SKU                   string `json:"sku"`
+	QuantityMilli         int64  `json:"quantity_milli"`
+	ReturnedQuantityMilli int64  `json:"returned_quantity_milli"`
+	UnitPriceMinor        int64  `json:"unit_price_minor"`
+	UnitCostMinor         int64  `json:"unit_cost_minor"`
+	LineTotalMinor        int64  `json:"line_total_minor"`
+}
+
+type SalePayment struct {
+	ID              string `json:"id"`
+	PaymentMethodID string `json:"payment_method_id,omitempty"`
+	Kind            string `json:"kind"`
+	AmountMinor     int64  `json:"amount_minor"`
+	TenderedMinor   int64  `json:"tendered_minor"`
+	ChangeMinor     int64  `json:"change_minor"`
+	Reference       string `json:"reference,omitempty"`
+}
+
+type Sale struct {
+	ID                 string        `json:"id"`
+	WebsiteID          string        `json:"website_id"`
+	ShiftID            string        `json:"shift_id,omitempty"`
+	CashierID          string        `json:"cashier_id"`
+	CashierName        string        `json:"cashier_name"`
+	Number             string        `json:"number"`
+	Status             string        `json:"status"`
+	IdempotencyKey     string        `json:"-"`
+	SubtotalMinor      int64         `json:"subtotal_minor"`
+	DiscountMinor      int64         `json:"discount_minor"`
+	TaxMinor           int64         `json:"tax_minor"`
+	ServiceChargeMinor int64         `json:"service_charge_minor"`
+	RoundingMinor      int64         `json:"rounding_minor"`
+	TotalMinor         int64         `json:"total_minor"`
+	COGSMinor          int64         `json:"cogs_minor"`
+	BrandName          string        `json:"brand_name"`
+	ReceiptHeader      string        `json:"receipt_header"`
+	ReceiptFooter      string        `json:"receipt_footer"`
+	VoidReason         string        `json:"void_reason,omitempty"`
+	Items              []SaleItem    `json:"items,omitempty"`
+	Payments           []SalePayment `json:"payments,omitempty"`
+	Replayed           bool          `json:"replayed,omitempty"`
+	CreatedAt          time.Time     `json:"created_at"`
+}
+
+type CheckoutItem struct {
+	ProductID     string `json:"product_id"`
+	QuantityMilli int64  `json:"quantity_milli"`
+}
+
+type CheckoutPayment struct {
+	PaymentMethodID string `json:"payment_method_id"`
+	AmountMinor     int64  `json:"amount_minor"`
+	TenderedMinor   int64  `json:"tendered_minor"`
+	Reference       string `json:"reference"`
+}
+
+type ReturnItem struct {
+	SaleItemID    string `json:"sale_item_id"`
+	QuantityMilli int64  `json:"quantity_milli"`
+}
+
+type SaleReturn struct {
+	ID          string `json:"id"`
+	SaleID      string `json:"sale_id"`
+	RefundKind  string `json:"refund_kind"`
+	RefundMinor int64  `json:"refund_minor"`
+	Reason      string `json:"reason"`
+	Sale        Sale   `json:"sale"`
+}
+
+type SalesSummary struct {
+	SalesCount       int              `json:"sales_count"`
+	TotalMinor       int64            `json:"total_minor"`
+	DiscountMinor    int64            `json:"discount_minor"`
+	TaxMinor         int64            `json:"tax_minor"`
+	COGSMinor        int64            `json:"cogs_minor"`
+	GrossProfitMinor int64            `json:"gross_profit_minor"`
+	ByKind           map[string]int64 `json:"by_kind"`
+	OpenShifts       int              `json:"open_shifts"`
+}
+
+// BasisPointsAmount returns amount * bps / 10000, rounded half up.
+func BasisPointsAmount(amountMinor int64, bps int) int64 {
+	if amountMinor <= 0 || bps <= 0 {
+		return 0
+	}
+	return (amountMinor*int64(bps) + 5000) / 10000
+}
+
+// RoundToNearest rounds a total to the nearest multiple, returning the
+// rounded total and the signed rounding difference.
+func RoundToNearest(totalMinor, multipleMinor int64) (int64, int64) {
+	if multipleMinor <= 1 {
+		return totalMinor, 0
+	}
+	rounded := ((totalMinor + multipleMinor/2) / multipleMinor) * multipleMinor
+	return rounded, rounded - totalMinor
+}

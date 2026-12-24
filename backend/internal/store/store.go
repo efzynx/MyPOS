@@ -37,6 +37,11 @@ type Store struct {
 	receipts         map[string]domain.PurchaseReceipt
 	purchasePayments []domain.PurchasePayment
 	journals         []domain.JournalEntry
+	shifts           map[string]domain.Shift
+	shiftMovements   []shiftMovement
+	sales            map[string]domain.Sale
+	saleReturns      []saleReturnRecord
+	sequences        map[string]int64
 	sequence         int
 }
 
@@ -636,4 +641,17 @@ func (s *Store) UpdatePaymentMethod(_ context.Context, method domain.PaymentMeth
 	}
 	s.payments[method.ID] = method
 	return method, nil
+}
+
+type shiftMovement struct {
+	shiftID      string
+	movementType string
+	amountMinor  int64
+	reason       string
+}
+
+type saleReturnRecord struct {
+	shiftID     string
+	refundKind  string
+	refundMinor int64
 }

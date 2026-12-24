@@ -52,6 +52,13 @@ type Category struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type DocumentSequence struct {
+	WebsiteID    pgtype.UUID
+	DocumentType string
+	Period       string
+	LastValue    int64
+}
+
 type JournalEntry struct {
 	ID         pgtype.UUID
 	WebsiteID  pgtype.UUID
@@ -157,6 +164,98 @@ type RawMaterial struct {
 	Active    bool
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+}
+
+type Sale struct {
+	ID                 pgtype.UUID
+	WebsiteID          pgtype.UUID
+	ShiftID            pgtype.UUID
+	CashierID          pgtype.UUID
+	Number             string
+	Status             string
+	IdempotencyKey     string
+	SubtotalMinor      int64
+	DiscountMinor      int64
+	TaxMinor           int64
+	ServiceChargeMinor int64
+	RoundingMinor      int64
+	TotalMinor         int64
+	CogsMinor          int64
+	BrandName          string
+	ReceiptHeader      string
+	ReceiptFooter      string
+	VoidReason         string
+	CreatedAt          pgtype.Timestamptz
+}
+
+type SaleItem struct {
+	ID                    pgtype.UUID
+	SaleID                pgtype.UUID
+	ProductID             pgtype.UUID
+	ProductName           string
+	Sku                   string
+	QuantityMilli         int64
+	ReturnedQuantityMilli int64
+	UnitPriceMinor        int64
+	UnitCostMinor         int64
+	LineTotalMinor        int64
+}
+
+type SalePayment struct {
+	ID              pgtype.UUID
+	SaleID          pgtype.UUID
+	WebsiteID       pgtype.UUID
+	PaymentMethodID pgtype.UUID
+	Kind            string
+	AmountMinor     int64
+	TenderedMinor   int64
+	ChangeMinor     int64
+	Reference       string
+	CreatedAt       pgtype.Timestamptz
+}
+
+type SaleReturn struct {
+	ID          pgtype.UUID
+	WebsiteID   pgtype.UUID
+	SaleID      pgtype.UUID
+	ShiftID     pgtype.UUID
+	RefundKind  string
+	RefundMinor int64
+	Reason      string
+	CreatedBy   pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
+}
+
+type SaleReturnItem struct {
+	ID            pgtype.UUID
+	SaleReturnID  pgtype.UUID
+	SaleItemID    pgtype.UUID
+	QuantityMilli int64
+	RefundMinor   int64
+}
+
+type Shift struct {
+	ID                pgtype.UUID
+	WebsiteID         pgtype.UUID
+	UserID            pgtype.UUID
+	Status            string
+	OpeningCashMinor  int64
+	CountedCashMinor  pgtype.Int8
+	ExpectedCashMinor pgtype.Int8
+	VarianceMinor     pgtype.Int8
+	Note              string
+	OpenedAt          pgtype.Timestamptz
+	ClosedAt          pgtype.Timestamptz
+}
+
+type ShiftCashMovement struct {
+	ID           pgtype.UUID
+	ShiftID      pgtype.UUID
+	MovementType string
+	AmountMinor  int64
+	Reason       string
+	CreatedBy    pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
 }
 
 type StockBalance struct {

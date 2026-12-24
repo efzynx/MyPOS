@@ -18,6 +18,16 @@ var ErrOverReceive = errors.New("received quantity exceeds ordered quantity")
 
 var ErrOverpay = errors.New("payment exceeds outstanding payable")
 
+var ErrShiftRequired = errors.New("an open shift is required")
+
+var ErrShiftAlreadyOpen = errors.New("shift already open")
+
+var ErrPaymentMismatch = errors.New("payments do not cover the sale total")
+
+var ErrInactiveProduct = errors.New("product is inactive")
+
+var ErrVarianceNoteRequired = errors.New("a note is required when cash variance is not zero")
+
 type Repository interface {
 	UserByEmail(ctx context.Context, email string) (domain.AuthUser, error)
 	UserByID(ctx context.Context, id string) (domain.AuthUser, error)
@@ -75,6 +85,19 @@ type Repository interface {
 	PurchasePayments(ctx context.Context, websiteID, purchaseID string) ([]domain.PurchasePayment, error)
 	InventorySummary(ctx context.Context, websiteID string, lowThresholdMilli int64) (domain.InventorySummary, error)
 	JournalEntries(ctx context.Context, websiteID string, limit, offset int) ([]domain.JournalEntry, error)
+
+	Catalog(ctx context.Context, websiteID string) ([]domain.CatalogItem, error)
+	OpenShift(ctx context.Context, websiteID, userID string, openingCashMinor int64) (domain.Shift, error)
+	CurrentShift(ctx context.Context, websiteID, userID string) (domain.Shift, error)
+	Shifts(ctx context.Context, websiteID string, limit, offset int) ([]domain.Shift, error)
+	ShiftCashMovement(ctx context.Context, websiteID, shiftID, userID, movementType string, amountMinor int64, reason string) (domain.Shift, error)
+	CloseShift(ctx context.Context, websiteID, shiftID, userID string, countedCashMinor int64, note string) (domain.Shift, error)
+	Checkout(ctx context.Context, websiteID, userID, idempotencyKey string, items []domain.CheckoutItem, payments []domain.CheckoutPayment, discountMinor int64) (domain.Sale, error)
+	Sales(ctx context.Context, websiteID string, limit, offset int) ([]domain.Sale, int, error)
+	SaleByID(ctx context.Context, websiteID, saleID string) (domain.Sale, error)
+	VoidSale(ctx context.Context, websiteID, saleID, userID, reason string) (domain.Sale, error)
+	ReturnSale(ctx context.Context, websiteID, saleID, userID, refundKind, reason string, items []domain.ReturnItem) (domain.SaleReturn, error)
+	SalesSummary(ctx context.Context, websiteID string) (domain.SalesSummary, error)
 
 	Audit(ctx context.Context, websiteID, userID, action, entityType, entityID string) error
 }

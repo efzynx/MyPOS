@@ -613,3 +613,5 @@ Bagian berikut boleh kosong, dummy, atau TBD pada template dan diisi saat dipaka
 - Web users stay signed in across reloads through a protected refresh cookie and automatic token refresh, without storing the refresh token in page storage.
 
 - Inventory is traceable from purchasing: stock only increases when goods are received, every change is an immutable movement, receiving twice with the same idempotency key does not add stock twice, and supplier payable follows the received value.
+
+- Cashiers sell through an atomic checkout that snapshots price, COGS, tax, and brand receipt identity, decreases stock, posts a balanced journal, and cannot be recorded twice on retry. Shifts reconcile expected against counted cash, and voids and returns create reversing documents instead of editing completed sales.

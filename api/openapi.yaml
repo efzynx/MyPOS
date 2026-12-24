@@ -842,6 +842,233 @@ paths:
       responses:
         '200': { description: Journal entries }
         '403': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/catalog:
+    get:
+      summary: Sellable catalog with price and available stock
+      operationId: listCatalog
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      responses:
+        '200': { description: Catalog items }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/shifts:
+    get:
+      summary: List shifts with expected cash reconciliation
+      operationId: listShifts
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      responses:
+        '200': { description: Shifts }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Open a shift with opening cash. One open shift per cashier and website
+      operationId: openShift
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                opening_cash_minor: { type: integer, format: int64 }
+      responses:
+        '201': { description: Shift opened }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/shifts/current:
+    get:
+      summary: Current open shift for the signed-in cashier, or null
+      operationId: currentShift
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      responses:
+        '200': { description: Current shift }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/shifts/{shift_id}/cash-movements:
+    post:
+      summary: Record reasoned cash in or cash out during a shift
+      operationId: shiftCashMovement
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: shift_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [movement_type, amount_minor, reason]
+              properties:
+                movement_type: { type: string, enum: [cash_in, cash_out] }
+                amount_minor: { type: integer, format: int64 }
+                reason: { type: string }
+      responses:
+        '201': { description: Cash movement recorded }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/shifts/{shift_id}/close:
+    post:
+      summary: Close a shift with counted cash. A note is required when variance is not zero
+      operationId: closeShift
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: shift_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [counted_cash_minor]
+              properties:
+                counted_cash_minor: { type: integer, format: int64 }
+                note: { type: string }
+      responses:
+        '200': { description: Shift closed with reconciliation }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/sales:
+    get:
+      summary: Sales history
+      operationId: listSales
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      responses:
+        '200': { description: Sales }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Atomic idempotent checkout. Prices and COGS are snapshotted server-side, stock decreases, journal posts, receipt snapshot returns
+      operationId: checkout
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idempotency_key, items, payments]
+              properties:
+                idempotency_key: { type: string }
+                discount_minor: { type: integer, format: int64 }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [product_id, quantity_milli]
+                    properties:
+                      product_id: { type: string }
+                      quantity_milli: { type: integer, format: int64 }
+                payments:
+                  type: array
+                  items:
+                    type: object
+                    required: [payment_method_id, amount_minor]
+                    properties:
+                      payment_method_id: { type: string }
+                      amount_minor: { type: integer, format: int64 }
+                      tendered_minor: { type: integer, format: int64 }
+                      reference: { type: string }
+      responses:
+        '200': { description: Idempotent replay of an earlier checkout }
+        '201': { description: Sale completed with receipt snapshot }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/sales/{sale_id}:
+    get:
+      summary: Sale detail and receipt snapshot for reprint
+      operationId: getSale
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: sale_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Sale with items, payments, and receipt snapshot }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/sales/{sale_id}/void:
+    post:
+      summary: Void a sale with a reason, restoring stock and reversing the journal (owner only)
+      operationId: voidSale
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: sale_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: Sale voided }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/sales/{sale_id}/returns:
+    post:
+      summary: Return sale items, restoring stock and refunding the discounted share
+      operationId: returnSale
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: sale_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, items]
+              properties:
+                refund_kind: { type: string, enum: [cash, card, transfer, ewallet, qris, other] }
+                reason: { type: string }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [sale_item_id, quantity_milli]
+                    properties:
+                      sale_item_id: { type: string }
+                      quantity_milli: { type: integer, format: int64 }
+      responses:
+        '201': { description: Return recorded }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/sales-summary:
+    get:
+      summary: Owner sales summary with totals by payment kind and gross profit
+      operationId: salesSummary
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      responses:
+        '200': { description: Sales summary }
+        '403': { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     bearerAuth:

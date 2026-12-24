@@ -279,3 +279,96 @@ export function payPurchase(websiteId: string, purchaseId: string, amountMinor: 
     body: JSON.stringify({ amount_minor: amountMinor }),
   });
 }
+
+export type CatalogItem = {
+  product_id: string;
+  sku: string;
+  name: string;
+  price_minor: number;
+  track_stock: boolean;
+  available_milli: number;
+};
+
+export type Shift = {
+  id: string;
+  status: string;
+  opening_cash_minor: number;
+  cash_sales_minor: number;
+  non_cash_sales_minor: number;
+  cash_refunds_minor: number;
+  expected_cash_minor: number;
+  variance_minor?: number;
+};
+
+export type Sale = {
+  id: string;
+  number: string;
+  status: string;
+  subtotal_minor: number;
+  discount_minor: number;
+  tax_minor: number;
+  total_minor: number;
+  brand_name: string;
+  receipt_header: string;
+  receipt_footer: string;
+  cashier_name: string;
+  created_at: string;
+  items: Array<{
+    id: string;
+    product_name: string;
+    quantity_milli: number;
+    unit_price_minor: number;
+    line_total_minor: number;
+  }>;
+  payments: Array<{ kind: string; amount_minor: number; tendered_minor: number; change_minor: number }>;
+};
+
+export function listCatalog(websiteId: string, accessToken: string) {
+  return request<{ data: CatalogItem[] }>(`/api/v1/websites/${websiteId}/catalog`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function getCurrentShift(websiteId: string, accessToken: string) {
+  return request<{ shift: Shift | null }>(`/api/v1/websites/${websiteId}/shifts/current`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function openShift(websiteId: string, openingCashMinor: number, accessToken: string) {
+  return request<Shift>(`/api/v1/websites/${websiteId}/shifts`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ opening_cash_minor: openingCashMinor }),
+  });
+}
+
+export function closeShift(websiteId: string, shiftId: string, countedCashMinor: number, note: string, accessToken: string) {
+  return request<Shift>(`/api/v1/websites/${websiteId}/shifts/${shiftId}/close`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ counted_cash_minor: countedCashMinor, note }),
+  });
+}
+
+export function checkout(
+  websiteId: string,
+  payload: {
+    discount_minor: number;
+    items: Array<{ product_id: string; quantity_milli: number }>;
+    payments: Array<{ payment_method_id: string; amount_minor: number; tendered_minor: number }>;
+  },
+  accessToken: string,
+) {
+  return request<Sale>(`/api/v1/websites/${websiteId}/sales`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ idempotency_key: crypto.randomUUID(), ...payload }),
+  });
+}
+
+export function listSales(websiteId: string, accessToken: string) {
+  return request<{ data: Sale[] }>(`/api/v1/websites/${websiteId}/sales`, {
+    headers: authHeaders(accessToken),
+  });
+}
