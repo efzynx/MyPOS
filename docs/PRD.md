@@ -602,3 +602,6 @@ Bagian berikut boleh kosong, dummy, atau TBD pada template dan diisi saat dipaka
 - Repository documentation and repository work use English. Personal communication with the maintainer uses Indonesian. Older Indonesian planning documents still need gradual English translation.
 - Every work session now ends by updating this PRD and the TRD with dated session notes.
 - No application code has been implemented yet. The next product decision is whether to scaffold the Go backend, Next.js web client, and Kotlin Compose mobile client, or refine the documents first.
+
+- Foundation scaffold started on the maintainer's approval. The web design follows the maintainer's local modular mockup, which stays outside the repository in the ignored local design folder.
+- Dummy template users, websites, brand presets, and master data are placeholders for client onboarding. They are not client data and do not settle raw-material, costing, return, payment, tax, hardware, or offline policy.

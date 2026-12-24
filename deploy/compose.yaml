@@ -1,0 +1,33 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: mypos
+      POSTGRES_USER: mypos
+      POSTGRES_PASSWORD: mypos
+    ports:
+      - "5432:5432"
+    volumes:
+      - mypos-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mypos -d mypos"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ../backend
+    environment:
+      PORT: "8080"
+      DATABASE_URL: postgres://mypos:mypos@postgres:5432/mypos?sslmode=disable
+      MYPOS_TOKEN_SECRET: ${MYPOS_TOKEN_SECRET:-change-this-secret}
+      MYPOS_DUMMY_PASSWORD: ${MYPOS_DUMMY_PASSWORD:-change-this-dummy-password}
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  mypos-postgres:

@@ -1,0 +1,108 @@
+package domain
+
+type Role string
+
+const (
+	RoleOwner          Role = "owner"
+	RoleWarehouseAdmin Role = "warehouse_admin"
+	RoleCashier        Role = "cashier"
+)
+
+func (r Role) CanManageMasterData() bool {
+	return r == RoleOwner || r == RoleWarehouseAdmin
+}
+
+type Website struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Slug     string `json:"slug"`
+	Currency string `json:"currency"`
+	Timezone string `json:"timezone"`
+	Locale   string `json:"locale"`
+}
+
+type Brand struct {
+	WebsiteID     string `json:"website_id"`
+	Name          string `json:"name"`
+	Initials      string `json:"initials"`
+	Tagline       string `json:"tagline"`
+	AccentColor   string `json:"accent_color"`
+	Address       string `json:"address"`
+	Phone         string `json:"phone"`
+	Email         string `json:"email"`
+	ReceiptHeader string `json:"receipt_header"`
+	ReceiptFooter string `json:"receipt_footer"`
+}
+
+type User struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+type Membership struct {
+	WebsiteID string `json:"website_id"`
+	UserID    string `json:"user_id"`
+	Role      Role   `json:"role"`
+}
+
+type Category struct {
+	ID        string `json:"id"`
+	WebsiteID string `json:"website_id"`
+	Name      string `json:"name"`
+}
+
+type Unit struct {
+	ID        string `json:"id"`
+	WebsiteID string `json:"website_id"`
+	Name      string `json:"name"`
+	Symbol    string `json:"symbol"`
+}
+
+type Supplier struct {
+	ID        string `json:"id"`
+	WebsiteID string `json:"website_id"`
+	Name      string `json:"name"`
+	Phone     string `json:"phone"`
+	Email     string `json:"email"`
+}
+
+type Product struct {
+	ID         string `json:"id"`
+	WebsiteID  string `json:"website_id"`
+	CategoryID string `json:"category_id,omitempty"`
+	UnitID     string `json:"unit_id,omitempty"`
+	SKU        string `json:"sku"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	PriceMinor int64  `json:"price_minor"`
+	CostMinor  int64  `json:"cost_minor"`
+	TrackStock bool   `json:"track_stock"`
+	Active     bool   `json:"active"`
+}
+
+type RawMaterial struct {
+	ID        string `json:"id"`
+	WebsiteID string `json:"website_id"`
+	UnitID    string `json:"unit_id,omitempty"`
+	SKU       string `json:"sku"`
+	Name      string `json:"name"`
+	CostMinor int64  `json:"cost_minor"`
+	Active    bool   `json:"active"`
+}
+
+type BrandPreset struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	AccentColor string `json:"accent_color"`
+}
+
+func BrandPresets() []BrandPreset {
+	return []BrandPreset{
+		{ID: "mypos-emerald", Name: "MyPOS", AccentColor: "#087f5b"},
+		{ID: "mypos-blue", Name: "MyPOS Blue", AccentColor: "#175cd3"},
+		{ID: "mypos-graphite", Name: "MyPOS Graphite", AccentColor: "#3f4a46"},
+		{ID: "mypos-terracotta", Name: "MyPOS Terracotta", AccentColor: "#b54708"},
+		{ID: "brand-netral", Name: "Brand Netral", AccentColor: "#6941c6"},
+	}
+}

@@ -640,4 +640,4 @@ Sebagian pekerjaan dapat berjalan paralel setelah kontrak API stabil, tetapi atu
 - Planning documents were split into separate repository files: README, PRD, TRD, roadmap, testing, and architecture.
 - The stack was locked before implementation: standalone Go and PostgreSQL backend, separate Next.js TypeScript web client, and Kotlin Jetpack Compose Android client using the same API.
 - English and Indonesian application localization, natural documentation, sparse code comments, natural commit messages, and PRD/TRD session-close updates were added as working rules.
-- Application scaffolding has not started. The next step is maintainer approval to scaffold the backend, web, and mobile structure, or to refine and translate the older Indonesian planning documents first.
+- Foundation scaffolding started after maintainer approval: backend, web, Android, OpenAPI, and the first PostgreSQL migration are in place, with the web design following the maintainer's local modular mockup. The next step is wiring the PostgreSQL repository and real authentication, then completing the remaining Phase 1 website, user, and settings management.

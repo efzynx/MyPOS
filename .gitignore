@@ -6,3 +6,23 @@
 /reference/
 /references/
 /local-notes/
+
+# Local environment
+.env
+.env.local
+
+# Go
+/backend/bin/
+
+# Web
+/web/node_modules/
+/web/.next/
+/web/out/
+
+# Android
+/android/.gradle/
+/android/app/build/
+/android/build/
+/android/local.properties
+
+/web/*.tsbuildinfo

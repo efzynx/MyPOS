@@ -2,7 +2,7 @@
 
 MyPOS is a reusable POS, inventory, and accounting template that can be configured for each client, website, and brand. A new client project should not start from zero: the core, modules, documents, and configuration points are prepared first, then the client's business details are filled in or adjusted.
 
-The repository currently contains planning and guidance documents. Application code has not been added yet.
+The foundation scaffold is in place: a standalone Go API, a Next.js web client, an Android Compose client shell, the OpenAPI contract, and the first PostgreSQL migration. The backend still uses in-memory dummy seed data while the PostgreSQL repository is wired in, and Android still needs device verification.
 
 ## Locked stack
 
@@ -21,6 +21,19 @@ The proposed backend pieces are `chi` or the Go standard library, `pgx`, `sqlc`,
 .
 ├── AGENTS.md
 ├── README.md
+├── api/
+│   └── openapi.yaml
+├── backend/
+│   ├── cmd/api/
+│   ├── db/migrations/
+│   ├── db/queries/
+│   └── internal/
+├── web/
+│   └── src/
+├── android/
+│   └── app/
+├── deploy/
+│   └── compose.yaml
 └── docs/
     ├── PRD.md
     ├── TRD.md
@@ -55,6 +68,28 @@ Older planning documents that are still in Indonesian will be translated to Engl
 Client-specific details may stay empty, dummy, placeholder, or TBD in the template. Examples include raw-material flow, recipes, production, waste, costing method, return policy, payment methods, printer, scanner, cash drawer, offline needs, domain, tax, and chart of accounts.
 
 These placeholders are not final decisions and do not block preparation of the template core. When the template is used for a specific client, placeholders are filled in, unused modules are disabled, and dummy examples are replaced with client data and rules.
+
+## Run the foundation scaffold
+
+Backend, from `backend/`:
+
+```bash
+MYPOS_TOKEN_SECRET=change-this-secret \
+MYPOS_DUMMY_PASSWORD=change-this-dummy-password \
+go run ./cmd/api
+```
+
+Web, from `web/`:
+
+```bash
+cp .env.example .env.local
+npm install
+npm run dev
+```
+
+Android lives in `android/` and needs JDK 17 plus the Android SDK. See each folder README for checks and limits.
+
+The web design follows the maintainer's local modular mockup: sidebar with brand block and brand picker, sticky topbar, grouped navigation with phase labels, content panels and cards, and a mobile bottom bar. The mockup itself stays in the local `design/` folder and is not uploaded to this repository.
 
 ## Session close
 

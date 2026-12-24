@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MyPOS</string>
+    <string name="tagline">Template POS, inventaris, dan akuntansi yang bisa dipakai ulang</string>
+    <string name="login">Masuk</string>
+    <string name="email">Email</string>
+    <string name="password">Kata sandi</string>
+    <string name="website">Website</string>
+    <string name="brand">Brand</string>
+    <string name="master_data">Data master</string>
+    <string name="categories">Kategori</string>
+    <string name="units">Satuan</string>
+    <string name="suppliers">Supplier</string>
+    <string name="products">Produk</string>
+    <string name="raw_materials">Bahan baku</string>
+    <string name="owner">Owner</string>
+    <string name="warehouse_admin">Admin gudang</string>
+    <string name="cashier">Kasir</string>
+    <string name="foundation_title">Scaffold fondasi</string>
+    <string name="foundation_body">Klien Android ini mengonsumsi API Go yang sama dengan klien web.</string>
+    <string name="dummy_notice">Data dummy template. Ganti data ini saat template dipakai untuk client.</string>
+    <string name="loading">Memuat</string>
+    <string name="empty">Belum ada data</string>
+    <string name="error">Terjadi kesalahan</string>
+    <string name="offline">Kamu tampaknya sedang offline</string>
+    <string name="forbidden">Peran ini tidak dapat membuka area ini</string>
+</resources>
