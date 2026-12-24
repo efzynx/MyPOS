@@ -128,3 +128,4 @@ These items remain client configuration or TBD until a client scope defines them
 - No application code has been implemented yet. The repository currently contains planning and guidance documents.
 - Natural commit messages were required. Messages name the change directly, such as `Update API`, without `feat:`, `fix:`, `docs:`, `test:`, `chore:`, or a scope in parentheses.
 - Session-close document updates were prepared for the PRD, TRD, README, roadmap, testing, and architecture documents. Older Indonesian planning documents still need gradual English translation.
+- Local design notes and reference folders must never be uploaded to the repository. `.gitignore` covers `design/`, `designs/`, `design-notes/`, `design_notes/`, `reference/`, `references/`, and `local-notes/`; these paths must not be force-added, and the file list must be checked before every push.
