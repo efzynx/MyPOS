@@ -132,10 +132,15 @@ func (r *Repository) Membership(ctx context.Context, websiteID, userID string) (
 	if err != nil {
 		return domain.Membership{}, mapErr(err)
 	}
+	website, err := r.queries.GetWebsite(ctx, websiteUUID)
+	if err != nil {
+		return domain.Membership{}, mapErr(err)
+	}
 	return domain.Membership{
-		WebsiteID: uuidString(membership.WebsiteID),
-		UserID:    uuidString(membership.UserID),
-		Role:      domain.Role(membership.Role),
+		WebsiteID:     uuidString(membership.WebsiteID),
+		UserID:        uuidString(membership.UserID),
+		Role:          domain.Role(membership.Role),
+		WebsiteActive: website.Active,
 	}, nil
 }
 
@@ -152,7 +157,7 @@ func (r *Repository) WebsitesForUser(ctx context.Context, userID string) ([]doma
 	for _, row := range rows {
 		out = append(out, domain.Website{
 			ID: uuidString(row.ID), Name: row.Name, Slug: row.Slug,
-			Currency: row.Currency, Timezone: row.Timezone, Locale: row.Locale,
+			Currency: row.Currency, Timezone: row.Timezone, Locale: row.Locale, Active: row.Active,
 		})
 	}
 	return out, nil
@@ -491,8 +496,43 @@ func (r *Repository) Audit(ctx context.Context, websiteID, userID, action, entit
 func website(row db.Website) domain.Website {
 	return domain.Website{
 		ID: uuidString(row.ID), Name: row.Name, Slug: row.Slug,
-		Currency: row.Currency, Timezone: row.Timezone, Locale: row.Locale,
+		Currency: row.Currency, Timezone: row.Timezone, Locale: row.Locale, Active: row.Active,
 	}
+}
+
+func (r *Repository) SetWebsiteActive(ctx context.Context, websiteID string, active bool) (domain.Website, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return domain.Website{}, err
+	}
+	row, err := r.queries.SetWebsiteActive(ctx, db.SetWebsiteActiveParams{ID: id, Active: active})
+	if err != nil {
+		return domain.Website{}, mapErr(err)
+	}
+	return website(row), nil
+}
+
+func (r *Repository) AuditLogs(ctx context.Context, websiteID string, limit, offset int) ([]domain.AuditLog, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.queries.ListAuditLogs(ctx, db.ListAuditLogsParams{
+		WebsiteID: id, Limit: int32(limit), Offset: int32(offset),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.AuditLog, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, domain.AuditLog{
+			ID: uuidString(row.ID), WebsiteID: uuidString(row.WebsiteID),
+			UserID: uuidString(row.UserID), Action: row.Action,
+			EntityType: row.EntityType, EntityID: row.EntityID,
+			CreatedAt: row.CreatedAt.Time,
+		})
+	}
+	return out, nil
 }
 
 func (r *Repository) WebsiteByID(ctx context.Context, websiteID string) (domain.Website, error) {

@@ -51,6 +51,7 @@ type Store struct {
 	periodCloses     []domain.PeriodClose
 	devices          []domain.Device
 	syncOperations   []domain.SyncOperation
+	auditLogs        []domain.AuditLog
 	sequence         int
 }
 
@@ -76,8 +77,8 @@ func NewSeeded(dummyPassword string) *Store {
 		settings:     map[string]domain.WebsiteSettings{},
 		payments:     map[string]domain.PaymentMethod{},
 	}
-	s.websites["web_demo"] = domain.Website{ID: "web_demo", Name: "Demo Store", Slug: "demo", Currency: "IDR", Timezone: "Asia/Jakarta", Locale: "en"}
-	s.websites["web_other"] = domain.Website{ID: "web_other", Name: "Other Demo Store", Slug: "other-demo", Currency: "IDR", Timezone: "Asia/Jakarta", Locale: "id"}
+	s.websites["web_demo"] = domain.Website{ID: "web_demo", Name: "Demo Store", Slug: "demo", Currency: "IDR", Timezone: "Asia/Jakarta", Locale: "en", Active: true}
+	s.websites["web_other"] = domain.Website{ID: "web_other", Name: "Other Demo Store", Slug: "other-demo", Currency: "IDR", Timezone: "Asia/Jakarta", Locale: "id", Active: true}
 	s.brands["web_demo"] = domain.Brand{WebsiteID: "web_demo", Name: "MyPOS", Initials: "MP", Tagline: "Dummy template store", AccentColor: "#087f5b", ReceiptHeader: "MYPOS", ReceiptFooter: "Thank you"}
 	s.brands["web_other"] = domain.Brand{WebsiteID: "web_other", Name: "MyPOS Blue", Initials: "MP", Tagline: "Dummy template store", AccentColor: "#175cd3", ReceiptHeader: "MYPOS BLUE", ReceiptFooter: "Thank you"}
 	for _, user := range []domain.User{
@@ -149,6 +150,7 @@ func (s *Store) Membership(_ context.Context, websiteID, userID string) (domain.
 	defer s.mu.RUnlock()
 	for _, m := range s.memberships {
 		if m.WebsiteID == websiteID && m.UserID == userID {
+			m.WebsiteActive = s.websites[websiteID].Active
 			return m, nil
 		}
 	}
@@ -390,8 +392,41 @@ func (s *Store) AddRawMaterial(_ context.Context, v domain.RawMaterial) (domain.
 	return v, nil
 }
 
-func (s *Store) Audit(_ context.Context, _, _, _, _, _ string) error {
+func (s *Store) Audit(_ context.Context, websiteID, userID, action, entityType, entityID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.auditLogs = append(s.auditLogs, domain.AuditLog{
+		ID: s.nextID("aud"), WebsiteID: websiteID, UserID: userID,
+		Action: action, EntityType: entityType, EntityID: entityID,
+		CreatedAt: time.Now().UTC(),
+	})
 	return nil
+}
+
+func (s *Store) SetWebsiteActive(_ context.Context, websiteID string, active bool) (domain.Website, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	website, ok := s.websites[websiteID]
+	if !ok {
+		return domain.Website{}, repository.ErrNotFound
+	}
+	website.Active = active
+	s.websites[websiteID] = website
+	return website, nil
+}
+
+func (s *Store) AuditLogs(_ context.Context, websiteID string, limit, offset int) ([]domain.AuditLog, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := []domain.AuditLog{}
+	for _, entry := range s.auditLogs {
+		if entry.WebsiteID == websiteID {
+			out = append(out, entry)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	items, _ := page(out, limit, offset)
+	return items, nil
 }
 
 func (s *Store) WebsiteByID(_ context.Context, websiteID string) (domain.Website, error) {
@@ -413,6 +448,7 @@ func (s *Store) CreateWebsiteForUser(_ context.Context, userID string, website d
 		}
 	}
 	website.ID = s.nextID("web")
+	website.Active = true
 	brand.WebsiteID = website.ID
 	s.websites[website.ID] = website
 	s.brands[website.ID] = brand

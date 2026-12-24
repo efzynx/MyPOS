@@ -8,6 +8,13 @@ import {
   activateRecipe,
   CatalogItem,
   checkout,
+  ConsolidatedReport,
+  consolidatedReport,
+  createWebsite,
+  duplicateWebsite,
+  exportConfig,
+  importConfig,
+  setWebsiteArchived,
   closeShift,
   countOpname,
   createOpname,
@@ -119,7 +126,10 @@ export default function HomePage() {
   const [online, setOnline] = useState(true);
   const [syncInfo, setSyncInfo] = useState<SyncStatus | null>(null);
   const [offlineQueue, setOfflineQueue] = useState<{ client_operation_id: string; type: string; payload: unknown }[]>([]);
-  const website = websites[0];
+  const [activeWebsiteId, setActiveWebsiteId] = useState("");
+  const website = websites.find((item) => item.id === activeWebsiteId) ?? websites[0];
+  const [websiteForm, setWebsiteForm] = useState({ name: "", slug: "", copyMasterData: false });
+  const [consolidated, setConsolidated] = useState<ConsolidatedReport | null>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const t = dictionaries[locale];
   const preset = brandPresets.find((item) => item.id === presetId) ?? defaultBrand;
@@ -177,10 +187,18 @@ export default function HomePage() {
     [t],
   );
 
-  const applySession = useCallback(async (session: Session) => {
+  const applySession = useCallback(async (session: Session, preferredWebsiteId?: string) => {
     setWebsites(session.websites);
     setAccessToken(session.access_token);
-    const currentWebsite = session.websites[0];
+    const stored = preferredWebsiteId ?? localStorage.getItem("mypos-active-website") ?? "";
+    const currentWebsite =
+      session.websites.find((item) => item.id === stored && item.active !== false) ??
+      session.websites.find((item) => item.active !== false) ??
+      session.websites[0];
+    if (currentWebsite) {
+      setActiveWebsiteId(currentWebsite.id);
+      localStorage.setItem("mypos-active-website", currentWebsite.id);
+    }
     if (currentWebsite) {
       setBrand(await getBrand(currentWebsite.id, session.access_token));
       setSettings(await getSettings(currentWebsite.id, session.access_token));
@@ -555,6 +573,22 @@ export default function HomePage() {
     }
   }
 
+
+
+  async function switchWebsite(websiteId: string) {
+    // Switching the active website reloads every panel for that website;
+    // cart, shift, and catalog never carry across websites.
+    setCart({});
+    setLastSale(null);
+    await applySession({ access_token: accessToken, websites } as Session, websiteId);
+  }
+
+  async function refreshWebsites(preferredWebsiteId?: string) {
+    const me = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL ?? ""}/api/v1/me`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }).then((response) => response.json());
+    await applySession({ access_token: accessToken, websites: me.websites } as Session, preferredWebsiteId);
+  }
 
   async function reloadReports() {
     if (!website || !accessToken) return;
@@ -1300,6 +1334,117 @@ export default function HomePage() {
                   </li>
                 ))}
               </ul>
+            </section>
+          ) : null}
+
+          {view === "brand" && website ? (
+            <section className="section panel">
+              <h2>{t.activeWebsite}: {website.name}</h2>
+              <form
+                className="form"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  try {
+                    const created = await createWebsite(websiteForm.name, websiteForm.slug, accessToken);
+                    await refreshWebsites(created.website.id);
+                    setStatus(t.saved);
+                  } catch {
+                    setStatus(t.error);
+                  }
+                }}
+              >
+                <div className="field">
+                  <label htmlFor="website-name">{t.websiteName}</label>
+                  <input id="website-name" value={websiteForm.name} onChange={(event) => setWebsiteForm({ ...websiteForm, name: event.target.value })} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="website-slug">{t.websiteSlug}</label>
+                  <input id="website-slug" value={websiteForm.slug} onChange={(event) => setWebsiteForm({ ...websiteForm, slug: event.target.value })} required />
+                </div>
+                <label>
+                  <input type="checkbox" checked={websiteForm.copyMasterData} onChange={(event) => setWebsiteForm({ ...websiteForm, copyMasterData: event.target.checked })} /> {t.copyMasterData}
+                </label>
+                <button className="button" type="submit">{t.createWebsite}</button>
+                <button
+                  className="button"
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const created = await duplicateWebsite(website.id, websiteForm.name, websiteForm.slug, websiteForm.copyMasterData, accessToken);
+                      await refreshWebsites(created.website.id);
+                      setStatus(t.saved);
+                    } catch {
+                      setStatus(t.error);
+                    }
+                  }}
+                >
+                  {t.duplicateWebsite}
+                </button>
+              </form>
+              <div className="form">
+                <button
+                  className="button"
+                  type="button"
+                  onClick={async () => {
+                    const config = await exportConfig(website.id, accessToken);
+                    const blob = new Blob([JSON.stringify(config, null, 2)], { type: "application/json" });
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = `${website.slug}-config.json`;
+                    link.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  {t.exportConfig}
+                </button>
+                <label className="button">
+                  {t.importConfig}
+                  <input
+                    type="file"
+                    accept="application/json"
+                    hidden
+                    onChange={async (event) => {
+                      const file = event.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        await importConfig(website.id, JSON.parse(await file.text()), accessToken);
+                        await refreshWebsites(website.id);
+                        setStatus(t.saved);
+                      } catch {
+                        setStatus(t.error);
+                      }
+                    }}
+                  />
+                </label>
+                <button
+                  className="button"
+                  type="button"
+                  onClick={async () => {
+                    await setWebsiteArchived(website.id, website.active !== false, accessToken);
+                    await refreshWebsites();
+                  }}
+                >
+                  {website.active === false ? t.unarchiveWebsite : t.archiveWebsite}
+                </button>
+                <button
+                  className="button"
+                  type="button"
+                  onClick={async () => setConsolidated(await consolidatedReport(accessToken))}
+                >
+                  {t.consolidated}
+                </button>
+              </div>
+              {consolidated ? (
+                <ul>
+                  {consolidated.websites.map((item) => (
+                    <li key={item.website_id}>
+                      {item.name} ({item.slug}) - {item.transactions} - {item.net_revenue_minor} - {item.net_profit_minor}
+                    </li>
+                  ))}
+                  <li>{t.consolidated}: {consolidated.totals.transactions} - {consolidated.totals.net_revenue_minor} - {consolidated.totals.net_profit_minor}</li>
+                </ul>
+              ) : null}
             </section>
           ) : null}
           {view === "brand" && website && brand ? (

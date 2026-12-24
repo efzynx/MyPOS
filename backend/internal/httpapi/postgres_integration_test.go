@@ -353,4 +353,43 @@ func TestPostgresFoundationFlow(t *testing.T) {
 			t.Fatalf("sync result = %+v", result.Data)
 		}
 	}
+	// Multi-website against PostgreSQL: duplicate as template, archive,
+	// unarchive, and consolidated report.
+	duplicateRec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/duplicate", owner.AccessToken,
+		`{"name":"PG Duplicate","slug":"pg-duplicate","copy_master_data":true}`)
+	if duplicateRec.Code != http.StatusCreated {
+		t.Fatalf("duplicate status = %d, body = %s", duplicateRec.Code, duplicateRec.Body.String())
+	}
+	var duplicated struct {
+		Website struct {
+			ID string `json:"id"`
+		} `json:"website"`
+	}
+	if err := json.Unmarshal(duplicateRec.Body.Bytes(), &duplicated); err != nil {
+		t.Fatal(err)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+duplicated.Website.ID+"/archive", owner.AccessToken, ""); rec.Code != http.StatusOK {
+		t.Fatalf("archive status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodGet, "/api/v1/websites/"+duplicated.Website.ID+"/products", owner.AccessToken, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("archived products status = %d, want 403", rec.Code)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+duplicated.Website.ID+"/unarchive", owner.AccessToken, ""); rec.Code != http.StatusOK {
+		t.Fatalf("unarchive status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	consolidatedRec := request(handler, http.MethodGet, "/api/v1/reports/consolidated", owner.AccessToken, "")
+	if consolidatedRec.Code != http.StatusOK {
+		t.Fatalf("consolidated status = %d, body = %s", consolidatedRec.Code, consolidatedRec.Body.String())
+	}
+	var consolidated struct {
+		Websites []struct {
+			Slug string `json:"slug"`
+		} `json:"websites"`
+	}
+	if err := json.Unmarshal(consolidatedRec.Body.Bytes(), &consolidated); err != nil {
+		t.Fatal(err)
+	}
+	if len(consolidated.Websites) < 2 {
+		t.Fatalf("consolidated websites = %+v", consolidated.Websites)
+	}
 }

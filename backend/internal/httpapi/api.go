@@ -109,6 +109,13 @@ func New(repo repository.Repository, cfg config.Config, logger *slog.Logger) htt
 	mux.Handle("POST /api/v1/websites/{website_id}/sync/batch", api.auth(http.HandlerFunc(api.syncBatch)))
 	mux.Handle("GET /api/v1/websites/{website_id}/sync/status", api.auth(http.HandlerFunc(api.syncStatus)))
 	mux.Handle("POST /api/v1/websites/{website_id}/sync/operations/{operation_id}/resolve", api.auth(http.HandlerFunc(api.resolveSyncOperation)))
+	mux.Handle("POST /api/v1/websites/{website_id}/duplicate", api.auth(http.HandlerFunc(api.duplicateWebsite)))
+	mux.Handle("GET /api/v1/websites/{website_id}/config-export", api.auth(http.HandlerFunc(api.exportConfig)))
+	mux.Handle("POST /api/v1/websites/{website_id}/config-import", api.auth(http.HandlerFunc(api.importConfig)))
+	mux.Handle("POST /api/v1/websites/{website_id}/archive", api.auth(http.HandlerFunc(api.archiveWebsite)))
+	mux.Handle("POST /api/v1/websites/{website_id}/unarchive", api.auth(http.HandlerFunc(api.unarchiveWebsite)))
+	mux.Handle("GET /api/v1/websites/{website_id}/audit-logs", api.auth(http.HandlerFunc(api.auditLogs)))
+	mux.Handle("GET /api/v1/reports/consolidated", api.auth(http.HandlerFunc(api.consolidatedReport)))
 	mux.Handle("GET /api/v1/websites/{website_id}/catalog", api.auth(http.HandlerFunc(api.listCatalog)))
 	mux.Handle("POST /api/v1/websites/{website_id}/shifts", api.auth(http.HandlerFunc(api.openShift)))
 	mux.Handle("GET /api/v1/websites/{website_id}/shifts/current", api.auth(http.HandlerFunc(api.currentShift)))
@@ -569,6 +576,14 @@ func (a *API) requireMembership(w http.ResponseWriter, r *http.Request) (domain.
 	}
 	if err != nil {
 		a.writeInternalError(w, r, err)
+		return domain.Membership{}, false
+	}
+	// An archived website rejects operations until the owner unarchives
+	// it; unarchive and config export stay reachable for recovery.
+	if !membership.WebsiteActive &&
+		!strings.HasSuffix(r.URL.Path, "/unarchive") &&
+		!strings.HasSuffix(r.URL.Path, "/config-export") {
+		a.writeError(w, r, http.StatusForbidden, "website_archived", "This website is archived")
 		return domain.Membership{}, false
 	}
 	return membership, true

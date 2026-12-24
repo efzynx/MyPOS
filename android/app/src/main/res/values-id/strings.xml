@@ -30,4 +30,6 @@
     <string name="sync_conflicts">Konflik</string>
     <string name="sync_online">Online</string>
     <string name="sync_offline">Offline</string>
+    <string name="active_website">Website aktif</string>
+    <string name="archived_website">Diarsipkan</string>
 </resources>

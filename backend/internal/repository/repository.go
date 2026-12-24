@@ -136,5 +136,8 @@ type Repository interface {
 	UpdateSyncOperation(ctx context.Context, operationID, status, reason, resultID string) (domain.SyncOperation, error)
 	SyncOperations(ctx context.Context, websiteID string, limit, offset int) ([]domain.SyncOperation, error)
 
+	SetWebsiteActive(ctx context.Context, websiteID string, active bool) (domain.Website, error)
+	AuditLogs(ctx context.Context, websiteID string, limit, offset int) ([]domain.AuditLog, error)
+
 	Audit(ctx context.Context, websiteID, userID, action, entityType, entityID string) error
 }

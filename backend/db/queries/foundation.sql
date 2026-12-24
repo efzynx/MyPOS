@@ -220,3 +220,9 @@ RETURNING *;
 -- name: CreateNewWebsite :one
 INSERT INTO websites (name, slug, currency, timezone, locale) VALUES ($1, $2, $3, $4, $5)
 RETURNING *;
+
+-- name: SetWebsiteActive :one
+UPDATE websites SET active = $2, updated_at = now() WHERE id = $1 RETURNING *;
+
+-- name: ListAuditLogs :many
+SELECT * FROM audit_logs WHERE website_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3;

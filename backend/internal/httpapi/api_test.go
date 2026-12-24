@@ -1387,3 +1387,128 @@ func TestOfflineSyncFlow(t *testing.T) {
 		t.Fatalf("sync from revoked device status = %d, want 403", rec.Code)
 	}
 }
+
+func TestMultiWebsiteFlow(t *testing.T) {
+	handler := testHandler()
+	owner := login(t, handler, "owner@demo.mypos.local")
+	other := login(t, handler, "other@demo.mypos.local")
+
+	// Duplicate the demo website with master data. Configuration and
+	// products copy; stock, sales, and users do not.
+	rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/duplicate", owner.AccessToken,
+		`{"name":"Second Store","slug":"second-store","copy_master_data":true}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("duplicate status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var duplicated struct {
+		Website struct {
+			ID string `json:"id"`
+		} `json:"website"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &duplicated); err != nil {
+		t.Fatal(err)
+	}
+	newID := duplicated.Website.ID
+	rec = request(handler, http.MethodGet, "/api/v1/websites/"+newID+"/products", owner.AccessToken, "")
+	var products struct {
+		Data []struct {
+			SKU string `json:"sku"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &products); err != nil {
+		t.Fatal(err)
+	}
+	if len(products.Data) != 1 || products.Data[0].SKU != "DEMO-001" {
+		t.Fatalf("copied products = %+v", products.Data)
+	}
+	rec = request(handler, http.MethodGet, "/api/v1/websites/"+newID+"/stock", owner.AccessToken, "")
+	var stock struct {
+		Data []struct {
+			QuantityMilli int64 `json:"quantity_milli"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &stock); err != nil {
+		t.Fatal(err)
+	}
+	for _, balance := range stock.Data {
+		if balance.QuantityMilli != 0 {
+			t.Fatalf("duplicated website inherited stock: %+v", stock.Data)
+		}
+	}
+	rec = request(handler, http.MethodGet, "/api/v1/websites/"+newID+"/users", owner.AccessToken, "")
+	var users struct {
+		Data []struct {
+			Email string `json:"email"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &users); err != nil {
+		t.Fatal(err)
+	}
+	if len(users.Data) != 1 || users.Data[0].Email != "owner@demo.mypos.local" {
+		t.Fatalf("duplicated users = %+v", users.Data)
+	}
+	// The other tenant cannot touch the new website.
+	if rec := request(handler, http.MethodGet, "/api/v1/websites/"+newID+"/products", other.AccessToken, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant status = %d, want 404", rec.Code)
+	}
+
+	// Export configuration and import it into the duplicate after
+	// changing the source brand; operational data is untouched.
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/config-export", owner.AccessToken, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	exported := rec.Body.String()
+	if strings.Contains(exported, "sale") && strings.Contains(exported, "total_minor") {
+		t.Fatal("config export leaks operational data")
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+newID+"/config-import", owner.AccessToken, exported); rec.Code != http.StatusOK {
+		t.Fatalf("import status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+newID+"/config-import", owner.AccessToken, `{"version":99}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid import status = %d, want 422", rec.Code)
+	}
+
+	// Consolidated report covers only websites the owner owns: demo and
+	// the duplicate, not the other tenant.
+	rec = request(handler, http.MethodGet, "/api/v1/reports/consolidated", owner.AccessToken, "")
+	var consolidated struct {
+		Websites []struct {
+			Slug string `json:"slug"`
+		} `json:"websites"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &consolidated); err != nil {
+		t.Fatal(err)
+	}
+	if len(consolidated.Websites) != 2 {
+		t.Fatalf("consolidated websites = %+v", consolidated.Websites)
+	}
+	for _, website := range consolidated.Websites {
+		if website.Slug == "other-demo" {
+			t.Fatal("consolidated report includes another tenant")
+		}
+	}
+
+	// Archive blocks operations; export and unarchive stay reachable.
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+newID+"/archive", owner.AccessToken, ""); rec.Code != http.StatusOK {
+		t.Fatalf("archive status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodGet, "/api/v1/websites/"+newID+"/products", owner.AccessToken, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("archived products status = %d, want 403", rec.Code)
+	}
+	if rec := request(handler, http.MethodGet, "/api/v1/websites/"+newID+"/config-export", owner.AccessToken, ""); rec.Code != http.StatusOK {
+		t.Fatalf("archived export status = %d, want 200", rec.Code)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+newID+"/unarchive", owner.AccessToken, ""); rec.Code != http.StatusOK {
+		t.Fatalf("unarchive status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodGet, "/api/v1/websites/"+newID+"/products", owner.AccessToken, ""); rec.Code != http.StatusOK {
+		t.Fatalf("unarchived products status = %d, want 200", rec.Code)
+	}
+
+	// Audit logs record the lifecycle actions per website.
+	rec = request(handler, http.MethodGet, "/api/v1/websites/"+newID+"/audit-logs", owner.AccessToken, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "website.duplicate") {
+		t.Fatalf("audit logs status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}

@@ -1,6 +1,7 @@
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
 
 export type Website = {
+  active?: boolean;
   id: string;
   name: string;
   slug: string;
@@ -642,5 +643,53 @@ export function resolveSyncOperation(websiteId: string, operationId: string, act
     method: "POST",
     headers: authHeaders(accessToken),
     body: JSON.stringify({ action }),
+  });
+}
+
+export function createWebsite(name: string, slug: string, accessToken: string) {
+  return request<{ website: Website }>("/api/v1/websites", {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ name, slug }),
+  });
+}
+
+export function duplicateWebsite(websiteId: string, name: string, slug: string, copyMasterData: boolean, accessToken: string) {
+  return request<{ website: Website }>(`/api/v1/websites/${websiteId}/duplicate`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ name, slug, copy_master_data: copyMasterData }),
+  });
+}
+
+export function setWebsiteArchived(websiteId: string, archived: boolean, accessToken: string) {
+  return request<Website>(`/api/v1/websites/${websiteId}/${archived ? "archive" : "unarchive"}`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function exportConfig(websiteId: string, accessToken: string) {
+  return request<unknown>(`/api/v1/websites/${websiteId}/config-export`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function importConfig(websiteId: string, config: unknown, accessToken: string) {
+  return request<unknown>(`/api/v1/websites/${websiteId}/config-import`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(config),
+  });
+}
+
+export type ConsolidatedReport = {
+  websites: { website_id: string; name: string; slug: string; active: boolean; transactions: number; net_revenue_minor: number; net_profit_minor: number }[];
+  totals: { transactions: number; net_revenue_minor: number; net_profit_minor: number };
+};
+
+export function consolidatedReport(accessToken: string) {
+  return request<ConsolidatedReport>("/api/v1/reports/consolidated", {
+    headers: authHeaders(accessToken),
   });
 }

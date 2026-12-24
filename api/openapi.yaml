@@ -1617,6 +1617,113 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/duplicate:
+    post:
+      summary: Duplicate a website as a template; configuration only, master data optional, owner only
+      operationId: duplicateWebsite
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name, slug], properties: { name: { type: string }, slug: { type: string }, copy_master_data: { type: boolean } } }
+      responses:
+        '201': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/config-export:
+    get:
+      summary: Export portable website configuration without operational data, owner only
+      operationId: exportConfig
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/config-import:
+    post:
+      summary: Import validated website configuration, owner only
+      operationId: importConfig
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [version, brand], properties: { version: { type: integer, enum: [1] } } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/archive:
+    post:
+      summary: Archive a website; operations are blocked until unarchived, owner only
+      operationId: archiveWebsite
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/unarchive:
+    post:
+      summary: Unarchive a website, owner only
+      operationId: unarchiveWebsite
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/audit-logs:
+    get:
+      summary: Per-website audit logs, owner only
+      operationId: auditLogs
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/reports/consolidated:
+    get:
+      summary: Consolidated sales and profit across websites the user owns
+      operationId: consolidatedReport
+      security: [{ bearerAuth: [] }]
+      parameters:
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     bearerAuth:

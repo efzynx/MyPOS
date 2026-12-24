@@ -622,3 +622,5 @@ Bagian berikut boleh kosong, dummy, atau TBD pada template dan diisi saat dipaka
 - Owners get reconciled sales, profit and loss, and cash flow reports plus a dashboard, receivables from credit sales with partial payments, payables from purchases, operating expenses, manual journals, a chart of accounts with trial balance, period closing, and CSV export. Sensitive reports are owner-only.
 
 - Cashiers keep selling when the network drops: checkouts queue on the device with the prices they saw and sync exactly once when connectivity returns. Price or stock changes surface as conflicts for a human decision instead of being overwritten, and owners can revoke a device.
+
+- One owner can run several websites safely: switch the active store with a clear selector, create or duplicate a store from an existing template without copying its transactions or stock, export and import configuration, archive a store, read its audit log, and see a consolidated report across only their own stores.

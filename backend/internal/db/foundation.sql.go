@@ -678,6 +678,45 @@ func (q *Queries) GetWebsiteSettings(ctx context.Context, websiteID pgtype.UUID)
 	return i, err
 }
 
+const listAuditLogs = `-- name: ListAuditLogs :many
+SELECT id, website_id, user_id, action, entity_type, entity_id, detail, created_at FROM audit_logs WHERE website_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3
+`
+
+type ListAuditLogsParams struct {
+	WebsiteID pgtype.UUID
+	Limit     int32
+	Offset    int32
+}
+
+func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]AuditLog, error) {
+	rows, err := q.db.Query(ctx, listAuditLogs, arg.WebsiteID, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AuditLog
+	for rows.Next() {
+		var i AuditLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.WebsiteID,
+			&i.UserID,
+			&i.Action,
+			&i.EntityType,
+			&i.EntityID,
+			&i.Detail,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAuthSessionsForUser = `-- name: ListAuthSessionsForUser :many
 SELECT id, user_id, refresh_token_hash, previous_refresh_token_hash, user_agent, expires_at, revoked_at, last_used_at, created_at FROM auth_sessions
 WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
@@ -1108,6 +1147,32 @@ func (q *Queries) RotateAuthSession(ctx context.Context, arg RotateAuthSessionPa
 		&i.RevokedAt,
 		&i.LastUsedAt,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const setWebsiteActive = `-- name: SetWebsiteActive :one
+UPDATE websites SET active = $2, updated_at = now() WHERE id = $1 RETURNING id, name, slug, currency, timezone, locale, active, created_at, updated_at
+`
+
+type SetWebsiteActiveParams struct {
+	ID     pgtype.UUID
+	Active bool
+}
+
+func (q *Queries) SetWebsiteActive(ctx context.Context, arg SetWebsiteActiveParams) (Website, error) {
+	row := q.db.QueryRow(ctx, setWebsiteActive, arg.ID, arg.Active)
+	var i Website
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Currency,
+		&i.Timezone,
+		&i.Locale,
+		&i.Active,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }

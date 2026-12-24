@@ -24,6 +24,7 @@ type Website struct {
 	Currency string `json:"currency"`
 	Timezone string `json:"timezone"`
 	Locale   string `json:"locale"`
+	Active   bool   `json:"active"`
 }
 
 type Brand struct {
@@ -87,6 +88,8 @@ type Membership struct {
 	WebsiteID string `json:"website_id"`
 	UserID    string `json:"user_id"`
 	Role      Role   `json:"role"`
+	// WebsiteActive is false for an archived website.
+	WebsiteActive bool `json:"website_active"`
 }
 
 type Category struct {
@@ -638,4 +641,14 @@ type SyncOperation struct {
 	ResultID          string          `json:"result_id,omitempty"`
 	CreatedAt         time.Time       `json:"created_at"`
 	UpdatedAt         time.Time       `json:"updated_at"`
+}
+
+type AuditLog struct {
+	ID         string    `json:"id"`
+	WebsiteID  string    `json:"website_id"`
+	UserID     string    `json:"user_id,omitempty"`
+	Action     string    `json:"action"`
+	EntityType string    `json:"entity_type"`
+	EntityID   string    `json:"entity_id"`
+	CreatedAt  time.Time `json:"created_at"`
 }
