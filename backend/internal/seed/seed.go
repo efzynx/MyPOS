@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/efzynx/MyPOS/backend/internal/db"
+	"github.com/efzynx/MyPOS/backend/internal/domain"
 	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -43,6 +44,24 @@ func Dummy(ctx context.Context, queries *db.Queries, password string) error {
 		AccentColor: "#175cd3", ReceiptHeader: "MYPOS BLUE", ReceiptFooter: "Thank you",
 	}); err != nil {
 		return err
+	}
+
+	for _, website := range []db.Website{demo, other} {
+		defaults := domain.DefaultWebsiteSettings(website.ID.String())
+		if _, err := queries.UpsertWebsiteSettings(ctx, db.UpsertWebsiteSettingsParams{
+			WebsiteID: website.ID, TaxEnabled: defaults.TaxEnabled, TaxRateBps: int32(defaults.TaxRateBps),
+			ServiceChargeEnabled: defaults.ServiceChargeEnabled, ServiceChargeBps: int32(defaults.ServiceChargeBps),
+			RoundingMinor: defaults.RoundingMinor, AllowNegativeStock: defaults.AllowNegativeStock,
+			LowStockThreshold: int32(defaults.LowStockThreshold), RequireShift: defaults.RequireShift,
+			TransactionNumberFormat: defaults.TransactionNumberFormat, ReceiptCopies: int32(defaults.ReceiptCopies),
+		}); err != nil {
+			return err
+		}
+		if _, err := queries.UpsertPaymentMethod(ctx, db.UpsertPaymentMethodParams{
+			WebsiteID: website.ID, Name: "Cash", Kind: "cash",
+		}); err != nil {
+			return err
+		}
 	}
 
 	users := []struct {

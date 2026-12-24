@@ -2,7 +2,7 @@
 
 Standalone Go API for MyPOS. Web and Android clients consume this API and never connect to PostgreSQL directly.
 
-The foundation serves health, brand presets, login, refresh, logout, session listing and revocation, website membership, brand, and master data for categories, units, suppliers, products, and raw materials. Tenant isolation is enforced by checking website membership in the backend. A website outside the user's memberships is reported as not found.
+The foundation serves health, brand presets, login, refresh, logout, session listing and revocation, website creation and update, brand update, website settings, payment methods, user management with last-owner protection, profile and password change, and master data for categories, units, suppliers, products, and raw materials. Management changes are owner-only and write audit entries. Tenant isolation is enforced by checking website membership in the backend. A website outside the user's memberships is reported as not found.
 
 When `DATABASE_URL` is set, the API uses PostgreSQL through `pgx` and generated `sqlc` queries, and `MYPOS_TOKEN_SECRET` is required. Passwords are stored as bcrypt hashes. Access tokens are short-lived and bound to a server-side session, refresh tokens are opaque, stored only as SHA-256 hashes, rotated on every refresh, and revoked on logout. Presenting a rotated refresh token again revokes the whole session. Login attempts are rate limited per email and client address.
 

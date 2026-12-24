@@ -123,6 +123,8 @@ type User struct {
 	Active       bool
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
+	Phone        string
+	Locale       string
 }
 
 type Website struct {
@@ -142,4 +144,19 @@ type WebsiteMembership struct {
 	UserID    pgtype.UUID
 	Role      string
 	CreatedAt pgtype.Timestamptz
+}
+
+type WebsiteSetting struct {
+	WebsiteID               pgtype.UUID
+	TaxEnabled              bool
+	TaxRateBps              int32
+	ServiceChargeEnabled    bool
+	ServiceChargeBps        int32
+	RoundingMinor           int64
+	AllowNegativeStock      bool
+	LowStockThreshold       int32
+	RequireShift            bool
+	TransactionNumberFormat string
+	ReceiptCopies           int32
+	UpdatedAt               pgtype.Timestamptz
 }

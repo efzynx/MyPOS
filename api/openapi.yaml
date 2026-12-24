@@ -138,6 +138,24 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/Website' }
         '401': { $ref: '#/components/responses/Error' }
+    patch:
+      summary: Update the current user's profile
+      operationId: updateProfile
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                phone: { type: string }
+                locale: { type: string, enum: [en, id] }
+      responses:
+        '200':
+          description: Profile updated
+        '422': { $ref: '#/components/responses/Error' }
   /api/v1/websites:
     get:
       summary: List websites the current user belongs to
@@ -155,6 +173,277 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/Website' }
         '401': { $ref: '#/components/responses/Error' }
+
+    post:
+      summary: Create a website from the template with its brand, settings, cash payment method, and the current user as owner
+      operationId: createWebsite
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, slug]
+              properties:
+                name: { type: string }
+                slug: { type: string }
+                currency: { type: string, example: IDR }
+                timezone: { type: string, example: Asia/Jakarta }
+                locale: { type: string, enum: [en, id] }
+                brand:
+                  $ref: '#/components/schemas/Brand'
+      responses:
+        '201':
+          description: Website created
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}:
+    get:
+      summary: Get a website the current user belongs to
+      operationId: getWebsite
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      responses:
+        '200':
+          description: Website
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Website'
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      summary: Update website name, currency, timezone, or locale (owner only)
+      operationId: updateWebsite
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Website'
+      responses:
+        '200':
+          description: Website updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Website'
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/settings:
+    get:
+      summary: Get website settings
+      operationId: getSettings
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      responses:
+        '200':
+          description: Website settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebsiteSettings'
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      summary: Update website settings (owner only)
+      operationId: updateSettings
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebsiteSettings'
+      responses:
+        '200':
+          description: Settings updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebsiteSettings'
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/users:
+    get:
+      summary: List website users (owner only)
+      operationId: listWebsiteUsers
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      responses:
+        '200':
+          description: Website users
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Create a user or add an existing user to this website (owner only)
+      operationId: createWebsiteUser
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, role]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                phone: { type: string }
+                locale: { type: string, enum: [en, id] }
+                password: { type: string, description: Required for a new user, at least eight characters }
+                role: { type: string, enum: [owner, warehouse_admin, cashier] }
+      responses:
+        '200':
+          description: Existing user added to the website
+        '201':
+          description: User created and added to the website
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/users/{user_id}:
+    patch:
+      summary: Change a website user's role or active status (owner only, last owner protected)
+      operationId: updateWebsiteUser
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role: { type: string, enum: [owner, warehouse_admin, cashier] }
+                active: { type: boolean }
+      responses:
+        '200':
+          description: User updated
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Remove a user from this website (owner only, last owner protected)
+      operationId: removeWebsiteUser
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: User removed from the website
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/users/{user_id}/revoke-sessions:
+    post:
+      summary: Revoke all sessions of a website user (owner only)
+      operationId: revokeWebsiteUserSessions
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: Sessions revoked
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/payment-methods:
+    get:
+      summary: List payment methods
+      operationId: listPaymentMethods
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      responses:
+        '200':
+          description: Payment methods
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Create a payment method (owner only)
+      operationId: createPaymentMethod
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                kind: { type: string, enum: [cash, card, transfer, ewallet, qris, other] }
+                active: { type: boolean }
+      responses:
+        '201':
+          description: Payment method created
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/payment-methods/{method_id}:
+    patch:
+      summary: Update a payment method (owner only)
+      operationId: updatePaymentMethod
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: method_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                kind: { type: string, enum: [cash, card, transfer, ewallet, qris, other] }
+                active: { type: boolean }
+      responses:
+        '200':
+          description: Payment method updated
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/me/password:
+    post:
+      summary: Change the current user's password and revoke other sessions
+      operationId: changePassword
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string }
+      responses:
+        '204':
+          description: Password changed
+        '401': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /api/v1/websites/{website_id}/brand:
     get:
       summary: Get the active brand for a website
@@ -169,6 +458,27 @@ paths:
               schema: { $ref: '#/components/schemas/Brand' }
         '401': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+    put:
+      summary: Update the website brand (owner only)
+      operationId: updateBrand
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Brand'
+      responses:
+        '200':
+          description: Brand updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Brand'
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /api/v1/websites/{website_id}/categories:
     get:
       summary: List categories
@@ -463,6 +773,8 @@ components:
         id: { type: string }
         name: { type: string }
         email: { type: string, format: email }
+        phone: { type: string }
+        locale: { type: string, enum: [en, id] }
     Website:
       type: object
       properties:
@@ -507,6 +819,20 @@ components:
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         current: { type: boolean }
+    WebsiteSettings:
+      type: object
+      properties:
+        website_id: { type: string }
+        tax_enabled: { type: boolean }
+        tax_rate_bps: { type: integer, description: Tax rate in basis points, 1100 means 11 percent }
+        service_charge_enabled: { type: boolean }
+        service_charge_bps: { type: integer }
+        rounding_minor: { type: integer, format: int64 }
+        allow_negative_stock: { type: boolean }
+        low_stock_threshold: { type: integer }
+        require_shift: { type: boolean }
+        transaction_number_format: { type: string }
+        receipt_copies: { type: integer }
     Category:
       type: object
       properties:

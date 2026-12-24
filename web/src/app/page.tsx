@@ -3,7 +3,23 @@
 import { FormEvent, useMemo, useState } from "react";
 import { brandPresets, defaultBrand } from "@/lib/brand";
 import { dictionaries, Locale } from "@/lib/i18n";
-import { getBrand, listMasterData, login, Website } from "@/lib/api";
+import {
+  Brand,
+  createPaymentMethod,
+  createWebsiteUser,
+  getBrand,
+  getSettings,
+  listMasterData,
+  listPaymentMethods,
+  listWebsiteUsers,
+  login,
+  PaymentMethod,
+  updateBrand,
+  updateSettings,
+  Website,
+  WebsiteSettings,
+  WebsiteUser,
+} from "@/lib/api";
 
 type MasterCounts = Record<string, number>;
 const resources = ["categories", "units", "suppliers", "products", "raw-materials"] as const;
@@ -17,6 +33,15 @@ export default function HomePage() {
   const [websites, setWebsites] = useState<Website[]>([]);
   const [counts, setCounts] = useState<MasterCounts>({});
   const [status, setStatus] = useState("");
+  const [accessToken, setAccessToken] = useState("");
+  const [brand, setBrand] = useState<Brand | null>(null);
+  const [settings, setSettings] = useState<WebsiteSettings | null>(null);
+  const [users, setUsers] = useState<WebsiteUser[]>([]);
+  const [usersForbidden, setUsersForbidden] = useState(false);
+  const [payments, setPayments] = useState<PaymentMethod[]>([]);
+  const [newUser, setNewUser] = useState({ name: "", email: "", password: "", role: "cashier" as WebsiteUser["role"] });
+  const [newPayment, setNewPayment] = useState({ name: "", kind: "cash" });
+  const website = websites[0];
   const t = dictionaries[locale];
   const preset = brandPresets.find((item) => item.id === presetId) ?? defaultBrand;
 
@@ -90,9 +115,19 @@ export default function HomePage() {
     try {
       const session = await login(email, password);
       setWebsites(session.websites);
+      setAccessToken(session.access_token);
       const website = session.websites[0];
       if (website) {
-        await getBrand(website.id, session.access_token);
+        setBrand(await getBrand(website.id, session.access_token));
+        setSettings(await getSettings(website.id, session.access_token));
+        setPayments((await listPaymentMethods(website.id, session.access_token)).data);
+        try {
+          setUsers((await listWebsiteUsers(website.id, session.access_token)).data);
+          setUsersForbidden(false);
+        } catch {
+          setUsers([]);
+          setUsersForbidden(true);
+        }
         const entries = await Promise.all(
           resources.map(async (resource) => {
             try {
@@ -106,6 +141,55 @@ export default function HomePage() {
         setCounts(Object.fromEntries(entries));
       }
       setStatus("");
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+
+  async function onSaveBrand(event: FormEvent) {
+    event.preventDefault();
+    if (!website || !brand) return;
+    try {
+      setBrand(await updateBrand(website.id, brand, accessToken));
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+  async function onSaveSettings(event: FormEvent) {
+    event.preventDefault();
+    if (!website || !settings) return;
+    try {
+      setSettings(await updateSettings(website.id, settings, accessToken));
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+  async function onAddUser(event: FormEvent) {
+    event.preventDefault();
+    if (!website) return;
+    try {
+      await createWebsiteUser(website.id, newUser, accessToken);
+      setUsers((await listWebsiteUsers(website.id, accessToken)).data);
+      setNewUser({ name: "", email: "", password: "", role: "cashier" });
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+  async function onAddPayment(event: FormEvent) {
+    event.preventDefault();
+    if (!website) return;
+    try {
+      await createPaymentMethod(website.id, newPayment.name, newPayment.kind, accessToken);
+      setPayments((await listPaymentMethods(website.id, accessToken)).data);
+      setNewPayment({ name: "", kind: "cash" });
+      setStatus(t.saved);
     } catch {
       setStatus(t.error);
     }
@@ -230,6 +314,130 @@ export default function HomePage() {
               )}
             </div>
           </section>
+
+
+          {website && brand ? (
+            <section className="section panel">
+              <h2>{t.brandWebsite}</h2>
+              <form onSubmit={onSaveBrand} className="form">
+                <div className="field">
+                  <label htmlFor="brand-name">{t.name}</label>
+                  <input id="brand-name" value={brand.name} onChange={(event) => setBrand({ ...brand, name: event.target.value })} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="brand-initials">{t.initials}</label>
+                  <input id="brand-initials" value={brand.initials} maxLength={4} onChange={(event) => setBrand({ ...brand, initials: event.target.value })} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="brand-tagline">{t.taglineLabel}</label>
+                  <input id="brand-tagline" value={brand.tagline} onChange={(event) => setBrand({ ...brand, tagline: event.target.value })} />
+                </div>
+                <div className="field">
+                  <label htmlFor="brand-accent">{t.accentColor}</label>
+                  <input id="brand-accent" type="color" value={brand.accent_color} onChange={(event) => setBrand({ ...brand, accent_color: event.target.value })} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="brand-receipt-header">{t.receiptHeader}</label>
+                  <input id="brand-receipt-header" value={brand.receipt_header} onChange={(event) => setBrand({ ...brand, receipt_header: event.target.value })} />
+                </div>
+                <div className="field">
+                  <label htmlFor="brand-receipt-footer">{t.receiptFooter}</label>
+                  <input id="brand-receipt-footer" value={brand.receipt_footer} onChange={(event) => setBrand({ ...brand, receipt_footer: event.target.value })} />
+                </div>
+                <button className="button" type="submit">{t.save}</button>
+              </form>
+            </section>
+          ) : null}
+
+          {website && settings ? (
+            <section className="section panel">
+              <h2>{t.settings}</h2>
+              <form onSubmit={onSaveSettings} className="form">
+                <div className="field">
+                  <label htmlFor="tax-enabled">{t.taxEnabled}</label>
+                  <input id="tax-enabled" type="checkbox" checked={settings.tax_enabled} onChange={(event) => setSettings({ ...settings, tax_enabled: event.target.checked })} />
+                </div>
+                <div className="field">
+                  <label htmlFor="tax-rate">{t.taxRate}</label>
+                  <input id="tax-rate" type="number" min={0} max={10000} value={settings.tax_rate_bps} onChange={(event) => setSettings({ ...settings, tax_rate_bps: Number(event.target.value) })} />
+                </div>
+                <div className="field">
+                  <label htmlFor="negative-stock">{t.allowNegativeStock}</label>
+                  <input id="negative-stock" type="checkbox" checked={settings.allow_negative_stock} onChange={(event) => setSettings({ ...settings, allow_negative_stock: event.target.checked })} />
+                </div>
+                <div className="field">
+                  <label htmlFor="require-shift">{t.requireShift}</label>
+                  <input id="require-shift" type="checkbox" checked={settings.require_shift} onChange={(event) => setSettings({ ...settings, require_shift: event.target.checked })} />
+                </div>
+                <div className="field">
+                  <label htmlFor="low-stock">{t.lowStockThreshold}</label>
+                  <input id="low-stock" type="number" min={0} value={settings.low_stock_threshold} onChange={(event) => setSettings({ ...settings, low_stock_threshold: Number(event.target.value) })} />
+                </div>
+                <button className="button" type="submit">{t.save}</button>
+              </form>
+              <h3>{t.paymentMethods}</h3>
+              <ul>
+                {payments.map((method) => (
+                  <li key={method.id}>{method.name} ({method.kind}){method.active ? "" : ` - ${t.active}: 0`}</li>
+                ))}
+              </ul>
+              <form onSubmit={onAddPayment} className="form">
+                <div className="field">
+                  <label htmlFor="payment-name">{t.name}</label>
+                  <input id="payment-name" value={newPayment.name} onChange={(event) => setNewPayment({ ...newPayment, name: event.target.value })} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="payment-kind">{t.paymentMethods}</label>
+                  <select id="payment-kind" value={newPayment.kind} onChange={(event) => setNewPayment({ ...newPayment, kind: event.target.value })}>
+                    <option value="cash">cash</option>
+                    <option value="card">card</option>
+                    <option value="transfer">transfer</option>
+                    <option value="ewallet">ewallet</option>
+                    <option value="qris">qris</option>
+                    <option value="other">other</option>
+                  </select>
+                </div>
+                <button className="button" type="submit">{t.addPaymentMethod}</button>
+              </form>
+            </section>
+          ) : null}
+
+          {website ? (
+            <section className="section panel">
+              <h2>{t.users}</h2>
+              {usersForbidden ? <p className="muted">{t.ownerOnly}</p> : null}
+              <ul>
+                {users.map((user) => (
+                  <li key={user.id}>{user.name} ({user.email}) - {user.role}{user.active ? "" : ` - ${t.active}: 0`}</li>
+                ))}
+              </ul>
+              {!usersForbidden ? (
+                <form onSubmit={onAddUser} className="form">
+                  <div className="field">
+                    <label htmlFor="new-user-name">{t.name}</label>
+                    <input id="new-user-name" value={newUser.name} onChange={(event) => setNewUser({ ...newUser, name: event.target.value })} required />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="new-user-email">{t.email}</label>
+                    <input id="new-user-email" type="email" value={newUser.email} onChange={(event) => setNewUser({ ...newUser, email: event.target.value })} required />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="new-user-password">{t.initialPassword}</label>
+                    <input id="new-user-password" type="password" minLength={8} value={newUser.password} onChange={(event) => setNewUser({ ...newUser, password: event.target.value })} required />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="new-user-role">{t.role}</label>
+                    <select id="new-user-role" value={newUser.role} onChange={(event) => setNewUser({ ...newUser, role: event.target.value as WebsiteUser["role"] })}>
+                      <option value="owner">{t.owner}</option>
+                      <option value="warehouse_admin">{t.warehouseAdmin}</option>
+                      <option value="cashier">{t.cashier}</option>
+                    </select>
+                  </div>
+                  <button className="button" type="submit">{t.addUser}</button>
+                </form>
+              ) : null}
+            </section>
+          ) : null}
 
           <section className="section">
             <h2>{t.masterData}</h2>

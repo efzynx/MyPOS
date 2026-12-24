@@ -37,9 +37,47 @@ type Brand struct {
 }
 
 type User struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Email string `json:"email"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Email  string `json:"email"`
+	Phone  string `json:"phone"`
+	Locale string `json:"locale"`
+}
+
+type WebsiteUser struct {
+	User
+	Role   Role `json:"role"`
+	Active bool `json:"active"`
+}
+
+type WebsiteSettings struct {
+	WebsiteID               string `json:"website_id"`
+	TaxEnabled              bool   `json:"tax_enabled"`
+	TaxRateBps              int    `json:"tax_rate_bps"`
+	ServiceChargeEnabled    bool   `json:"service_charge_enabled"`
+	ServiceChargeBps        int    `json:"service_charge_bps"`
+	RoundingMinor           int64  `json:"rounding_minor"`
+	AllowNegativeStock      bool   `json:"allow_negative_stock"`
+	LowStockThreshold       int    `json:"low_stock_threshold"`
+	RequireShift            bool   `json:"require_shift"`
+	TransactionNumberFormat string `json:"transaction_number_format"`
+	ReceiptCopies           int    `json:"receipt_copies"`
+}
+
+func DefaultWebsiteSettings(websiteID string) WebsiteSettings {
+	return WebsiteSettings{
+		WebsiteID: websiteID, TaxRateBps: 1100, LowStockThreshold: 5,
+		RequireShift: true, TransactionNumberFormat: "{yyyy}{mm}{dd}-{seq:5}",
+		ReceiptCopies: 1,
+	}
+}
+
+type PaymentMethod struct {
+	ID        string `json:"id"`
+	WebsiteID string `json:"website_id"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	Active    bool   `json:"active"`
 }
 
 type Membership struct {

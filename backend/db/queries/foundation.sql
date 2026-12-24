@@ -144,3 +144,79 @@ RETURNING *;
 
 -- name: GetAuthSessionByID :one
 SELECT * FROM auth_sessions WHERE id = $1;
+
+-- name: UpdateWebsite :one
+UPDATE websites SET name = $2, currency = $3, timezone = $4, locale = $5, updated_at = now()
+WHERE id = $1
+RETURNING *;
+
+-- name: GetWebsiteSettings :one
+SELECT * FROM website_settings WHERE website_id = $1;
+
+-- name: UpsertWebsiteSettings :one
+INSERT INTO website_settings (website_id, tax_enabled, tax_rate_bps, service_charge_enabled, service_charge_bps, rounding_minor, allow_negative_stock, low_stock_threshold, require_shift, transaction_number_format, receipt_copies)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (website_id) DO UPDATE SET tax_enabled = EXCLUDED.tax_enabled, tax_rate_bps = EXCLUDED.tax_rate_bps, service_charge_enabled = EXCLUDED.service_charge_enabled, service_charge_bps = EXCLUDED.service_charge_bps, rounding_minor = EXCLUDED.rounding_minor, allow_negative_stock = EXCLUDED.allow_negative_stock, low_stock_threshold = EXCLUDED.low_stock_threshold, require_shift = EXCLUDED.require_shift, transaction_number_format = EXCLUDED.transaction_number_format, receipt_copies = EXCLUDED.receipt_copies, updated_at = now()
+RETURNING *;
+
+-- name: ListWebsiteUsers :many
+SELECT u.id, u.name, u.email, u.phone, u.locale, u.active, m.role
+FROM website_memberships m
+JOIN users u ON u.id = m.user_id
+WHERE m.website_id = $1
+ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'warehouse_admin' THEN 1 ELSE 2 END, u.name;
+
+-- name: CountWebsiteOwners :one
+SELECT count(*) FROM website_memberships m
+JOIN users u ON u.id = m.user_id
+WHERE m.website_id = $1 AND m.role = 'owner' AND u.active = true;
+
+-- name: UpdateMembershipRole :execrows
+UPDATE website_memberships SET role = $3 WHERE website_id = $1 AND user_id = $2;
+
+-- name: DeleteMembership :execrows
+DELETE FROM website_memberships WHERE website_id = $1 AND user_id = $2;
+
+-- name: CreateManagedUser :one
+INSERT INTO users (name, email, phone, locale, password_hash) VALUES ($1, $2, $3, $4, $5)
+RETURNING *;
+
+-- name: UpdateUserProfile :one
+UPDATE users SET name = $2, phone = $3, locale = $4, updated_at = now()
+WHERE id = $1
+RETURNING *;
+
+-- name: UpdateUserActive :execrows
+UPDATE users SET active = $2, updated_at = now() WHERE id = $1;
+
+-- name: UpdateUserPassword :execrows
+UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1;
+
+-- name: RevokeUserSessionsExcept :execrows
+UPDATE auth_sessions SET revoked_at = now()
+WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL;
+
+-- name: RevokeUserSessions :execrows
+UPDATE auth_sessions SET revoked_at = now()
+WHERE user_id = $1 AND revoked_at IS NULL;
+
+-- name: ListPaymentMethods :many
+SELECT * FROM payment_methods WHERE website_id = $1 ORDER BY name;
+
+-- name: CreatePaymentMethod :one
+INSERT INTO payment_methods (website_id, name, kind, active) VALUES ($1, $2, $3, $4)
+RETURNING *;
+
+-- name: UpdatePaymentMethod :one
+UPDATE payment_methods SET name = $3, kind = $4, active = $5
+WHERE id = $1 AND website_id = $2
+RETURNING *;
+
+-- name: UpsertPaymentMethod :one
+INSERT INTO payment_methods (website_id, name, kind) VALUES ($1, $2, $3)
+ON CONFLICT (website_id, name) DO UPDATE SET kind = EXCLUDED.kind, active = true
+RETURNING *;
+
+-- name: CreateNewWebsite :one
+INSERT INTO websites (name, slug, currency, timezone, locale) VALUES ($1, $2, $3, $4, $5)
+RETURNING *;

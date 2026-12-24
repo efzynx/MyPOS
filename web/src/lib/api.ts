@@ -15,8 +15,43 @@ export type Brand = {
   initials: string;
   tagline: string;
   accent_color: string;
+  address: string;
+  phone: string;
+  email: string;
   receipt_header: string;
   receipt_footer: string;
+};
+
+export type WebsiteSettings = {
+  website_id: string;
+  tax_enabled: boolean;
+  tax_rate_bps: number;
+  service_charge_enabled: boolean;
+  service_charge_bps: number;
+  rounding_minor: number;
+  allow_negative_stock: boolean;
+  low_stock_threshold: number;
+  require_shift: boolean;
+  transaction_number_format: string;
+  receipt_copies: number;
+};
+
+export type WebsiteUser = {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  locale: "en" | "id";
+  role: "owner" | "warehouse_admin" | "cashier";
+  active: boolean;
+};
+
+export type PaymentMethod = {
+  id: string;
+  website_id: string;
+  name: string;
+  kind: string;
+  active: boolean;
 };
 
 export class ApiError extends Error {
@@ -33,7 +68,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     ...init,
     headers: { "Content-Type": "application/json", ...init.headers },
   });
-  const payload = (await response.json()) as T & {
+  const payload = (response.status === 204 ? {} : await response.json()) as T & {
     error?: { code: string; message: string };
   };
   if (!response.ok) {
@@ -60,4 +95,62 @@ export function listMasterData(websiteId: string, resource: string, accessToken:
     `/api/v1/websites/${websiteId}/${resource}`,
     { headers: { Authorization: `Bearer ${accessToken}` } },
   );
+}
+
+function authHeaders(accessToken: string) {
+  return { Authorization: `Bearer ${accessToken}` };
+}
+
+export function updateBrand(websiteId: string, brand: Brand, accessToken: string) {
+  return request<Brand>(`/api/v1/websites/${websiteId}/brand`, {
+    method: "PUT",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(brand),
+  });
+}
+
+export function getSettings(websiteId: string, accessToken: string) {
+  return request<WebsiteSettings>(`/api/v1/websites/${websiteId}/settings`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function updateSettings(websiteId: string, settings: Partial<WebsiteSettings>, accessToken: string) {
+  return request<WebsiteSettings>(`/api/v1/websites/${websiteId}/settings`, {
+    method: "PATCH",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(settings),
+  });
+}
+
+export function listWebsiteUsers(websiteId: string, accessToken: string) {
+  return request<{ data: WebsiteUser[] }>(`/api/v1/websites/${websiteId}/users`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createWebsiteUser(
+  websiteId: string,
+  user: { name: string; email: string; password: string; role: WebsiteUser["role"] },
+  accessToken: string,
+) {
+  return request<WebsiteUser>(`/api/v1/websites/${websiteId}/users`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(user),
+  });
+}
+
+export function listPaymentMethods(websiteId: string, accessToken: string) {
+  return request<{ data: PaymentMethod[] }>(`/api/v1/websites/${websiteId}/payment-methods`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createPaymentMethod(websiteId: string, name: string, kind: string, accessToken: string) {
+  return request<PaymentMethod>(`/api/v1/websites/${websiteId}/payment-methods`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ name, kind }),
+  });
 }

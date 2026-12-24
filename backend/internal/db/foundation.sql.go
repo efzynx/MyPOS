@@ -66,6 +66,19 @@ func (q *Queries) CountUnits(ctx context.Context, websiteID pgtype.UUID) (int64,
 	return count, err
 }
 
+const countWebsiteOwners = `-- name: CountWebsiteOwners :one
+SELECT count(*) FROM website_memberships m
+JOIN users u ON u.id = m.user_id
+WHERE m.website_id = $1 AND m.role = 'owner' AND u.active = true
+`
+
+func (q *Queries) CountWebsiteOwners(ctx context.Context, websiteID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countWebsiteOwners, websiteID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAuditLog = `-- name: CreateAuditLog :exec
 INSERT INTO audit_logs (website_id, user_id, action, entity_type, entity_id, detail)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -144,6 +157,108 @@ func (q *Queries) CreateCategory(ctx context.Context, arg CreateCategoryParams) 
 		&i.WebsiteID,
 		&i.Name,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const createManagedUser = `-- name: CreateManagedUser :one
+INSERT INTO users (name, email, phone, locale, password_hash) VALUES ($1, $2, $3, $4, $5)
+RETURNING id, name, email, password_hash, active, created_at, updated_at, phone, locale
+`
+
+type CreateManagedUserParams struct {
+	Name         string
+	Email        string
+	Phone        string
+	Locale       string
+	PasswordHash string
+}
+
+func (q *Queries) CreateManagedUser(ctx context.Context, arg CreateManagedUserParams) (User, error) {
+	row := q.db.QueryRow(ctx, createManagedUser,
+		arg.Name,
+		arg.Email,
+		arg.Phone,
+		arg.Locale,
+		arg.PasswordHash,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.PasswordHash,
+		&i.Active,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Phone,
+		&i.Locale,
+	)
+	return i, err
+}
+
+const createNewWebsite = `-- name: CreateNewWebsite :one
+INSERT INTO websites (name, slug, currency, timezone, locale) VALUES ($1, $2, $3, $4, $5)
+RETURNING id, name, slug, currency, timezone, locale, active, created_at, updated_at
+`
+
+type CreateNewWebsiteParams struct {
+	Name     string
+	Slug     string
+	Currency string
+	Timezone string
+	Locale   string
+}
+
+func (q *Queries) CreateNewWebsite(ctx context.Context, arg CreateNewWebsiteParams) (Website, error) {
+	row := q.db.QueryRow(ctx, createNewWebsite,
+		arg.Name,
+		arg.Slug,
+		arg.Currency,
+		arg.Timezone,
+		arg.Locale,
+	)
+	var i Website
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Currency,
+		&i.Timezone,
+		&i.Locale,
+		&i.Active,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const createPaymentMethod = `-- name: CreatePaymentMethod :one
+INSERT INTO payment_methods (website_id, name, kind, active) VALUES ($1, $2, $3, $4)
+RETURNING id, website_id, name, kind, active
+`
+
+type CreatePaymentMethodParams struct {
+	WebsiteID pgtype.UUID
+	Name      string
+	Kind      string
+	Active    bool
+}
+
+func (q *Queries) CreatePaymentMethod(ctx context.Context, arg CreatePaymentMethodParams) (PaymentMethod, error) {
+	row := q.db.QueryRow(ctx, createPaymentMethod,
+		arg.WebsiteID,
+		arg.Name,
+		arg.Kind,
+		arg.Active,
+	)
+	var i PaymentMethod
+	err := row.Scan(
+		&i.ID,
+		&i.WebsiteID,
+		&i.Name,
+		&i.Kind,
+		&i.Active,
 	)
 	return i, err
 }
@@ -289,7 +404,7 @@ func (q *Queries) CreateUnit(ctx context.Context, arg CreateUnitParams) (Unit, e
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3)
 ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name, password_hash = EXCLUDED.password_hash, active = true, updated_at = now()
-RETURNING id, name, email, password_hash, active, created_at, updated_at
+RETURNING id, name, email, password_hash, active, created_at, updated_at, phone, locale
 `
 
 type CreateUserParams struct {
@@ -309,6 +424,8 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.Active,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Phone,
+		&i.Locale,
 	)
 	return i, err
 }
@@ -348,6 +465,23 @@ func (q *Queries) CreateWebsite(ctx context.Context, arg CreateWebsiteParams) (W
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const deleteMembership = `-- name: DeleteMembership :execrows
+DELETE FROM website_memberships WHERE website_id = $1 AND user_id = $2
+`
+
+type DeleteMembershipParams struct {
+	WebsiteID pgtype.UUID
+	UserID    pgtype.UUID
+}
+
+func (q *Queries) DeleteMembership(ctx context.Context, arg DeleteMembershipParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteMembership, arg.WebsiteID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getAuthSessionByID = `-- name: GetAuthSessionByID :one
@@ -458,7 +592,7 @@ func (q *Queries) GetMembership(ctx context.Context, arg GetMembershipParams) (W
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, name, email, password_hash, active, created_at, updated_at FROM users WHERE email = $1
+SELECT id, name, email, password_hash, active, created_at, updated_at, phone, locale FROM users WHERE email = $1
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
@@ -472,12 +606,14 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.Active,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Phone,
+		&i.Locale,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, name, email, password_hash, active, created_at, updated_at FROM users WHERE id = $1
+SELECT id, name, email, password_hash, active, created_at, updated_at, phone, locale FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, id pgtype.UUID) (User, error) {
@@ -491,6 +627,8 @@ func (q *Queries) GetUserByID(ctx context.Context, id pgtype.UUID) (User, error)
 		&i.Active,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Phone,
+		&i.Locale,
 	)
 	return i, err
 }
@@ -511,6 +649,30 @@ func (q *Queries) GetWebsite(ctx context.Context, id pgtype.UUID) (Website, erro
 		&i.Locale,
 		&i.Active,
 		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getWebsiteSettings = `-- name: GetWebsiteSettings :one
+SELECT website_id, tax_enabled, tax_rate_bps, service_charge_enabled, service_charge_bps, rounding_minor, allow_negative_stock, low_stock_threshold, require_shift, transaction_number_format, receipt_copies, updated_at FROM website_settings WHERE website_id = $1
+`
+
+func (q *Queries) GetWebsiteSettings(ctx context.Context, websiteID pgtype.UUID) (WebsiteSetting, error) {
+	row := q.db.QueryRow(ctx, getWebsiteSettings, websiteID)
+	var i WebsiteSetting
+	err := row.Scan(
+		&i.WebsiteID,
+		&i.TaxEnabled,
+		&i.TaxRateBps,
+		&i.ServiceChargeEnabled,
+		&i.ServiceChargeBps,
+		&i.RoundingMinor,
+		&i.AllowNegativeStock,
+		&i.LowStockThreshold,
+		&i.RequireShift,
+		&i.TransactionNumberFormat,
+		&i.ReceiptCopies,
 		&i.UpdatedAt,
 	)
 	return i, err
@@ -576,6 +738,36 @@ func (q *Queries) ListCategories(ctx context.Context, arg ListCategoriesParams) 
 			&i.WebsiteID,
 			&i.Name,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPaymentMethods = `-- name: ListPaymentMethods :many
+SELECT id, website_id, name, kind, active FROM payment_methods WHERE website_id = $1 ORDER BY name
+`
+
+func (q *Queries) ListPaymentMethods(ctx context.Context, websiteID pgtype.UUID) ([]PaymentMethod, error) {
+	rows, err := q.db.Query(ctx, listPaymentMethods, websiteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PaymentMethod
+	for rows.Next() {
+		var i PaymentMethod
+		if err := rows.Scan(
+			&i.ID,
+			&i.WebsiteID,
+			&i.Name,
+			&i.Kind,
+			&i.Active,
 		); err != nil {
 			return nil, err
 		}
@@ -745,6 +937,52 @@ func (q *Queries) ListUnits(ctx context.Context, arg ListUnitsParams) ([]Unit, e
 	return items, nil
 }
 
+const listWebsiteUsers = `-- name: ListWebsiteUsers :many
+SELECT u.id, u.name, u.email, u.phone, u.locale, u.active, m.role
+FROM website_memberships m
+JOIN users u ON u.id = m.user_id
+WHERE m.website_id = $1
+ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'warehouse_admin' THEN 1 ELSE 2 END, u.name
+`
+
+type ListWebsiteUsersRow struct {
+	ID     pgtype.UUID
+	Name   string
+	Email  string
+	Phone  string
+	Locale string
+	Active bool
+	Role   string
+}
+
+func (q *Queries) ListWebsiteUsers(ctx context.Context, websiteID pgtype.UUID) ([]ListWebsiteUsersRow, error) {
+	rows, err := q.db.Query(ctx, listWebsiteUsers, websiteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWebsiteUsersRow
+	for rows.Next() {
+		var i ListWebsiteUsersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Email,
+			&i.Phone,
+			&i.Locale,
+			&i.Active,
+			&i.Role,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWebsitesForUser = `-- name: ListWebsitesForUser :many
 SELECT w.id, w.name, w.slug, w.currency, w.timezone, w.locale, w.active, w.created_at, w.updated_at FROM websites w
 JOIN website_memberships m ON m.website_id = w.id
@@ -813,6 +1051,37 @@ func (q *Queries) RevokeAuthSessionByRefreshHash(ctx context.Context, refreshTok
 	return result.RowsAffected(), nil
 }
 
+const revokeUserSessions = `-- name: RevokeUserSessions :execrows
+UPDATE auth_sessions SET revoked_at = now()
+WHERE user_id = $1 AND revoked_at IS NULL
+`
+
+func (q *Queries) RevokeUserSessions(ctx context.Context, userID pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeUserSessions, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const revokeUserSessionsExcept = `-- name: RevokeUserSessionsExcept :execrows
+UPDATE auth_sessions SET revoked_at = now()
+WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL
+`
+
+type RevokeUserSessionsExceptParams struct {
+	UserID pgtype.UUID
+	ID     pgtype.UUID
+}
+
+func (q *Queries) RevokeUserSessionsExcept(ctx context.Context, arg RevokeUserSessionsExceptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeUserSessionsExcept, arg.UserID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const rotateAuthSession = `-- name: RotateAuthSession :one
 UPDATE auth_sessions
 SET previous_refresh_token_hash = refresh_token_hash, refresh_token_hash = $2, expires_at = $3, last_used_at = now()
@@ -839,6 +1108,163 @@ func (q *Queries) RotateAuthSession(ctx context.Context, arg RotateAuthSessionPa
 		&i.RevokedAt,
 		&i.LastUsedAt,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const updateMembershipRole = `-- name: UpdateMembershipRole :execrows
+UPDATE website_memberships SET role = $3 WHERE website_id = $1 AND user_id = $2
+`
+
+type UpdateMembershipRoleParams struct {
+	WebsiteID pgtype.UUID
+	UserID    pgtype.UUID
+	Role      string
+}
+
+func (q *Queries) UpdateMembershipRole(ctx context.Context, arg UpdateMembershipRoleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateMembershipRole, arg.WebsiteID, arg.UserID, arg.Role)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updatePaymentMethod = `-- name: UpdatePaymentMethod :one
+UPDATE payment_methods SET name = $3, kind = $4, active = $5
+WHERE id = $1 AND website_id = $2
+RETURNING id, website_id, name, kind, active
+`
+
+type UpdatePaymentMethodParams struct {
+	ID        pgtype.UUID
+	WebsiteID pgtype.UUID
+	Name      string
+	Kind      string
+	Active    bool
+}
+
+func (q *Queries) UpdatePaymentMethod(ctx context.Context, arg UpdatePaymentMethodParams) (PaymentMethod, error) {
+	row := q.db.QueryRow(ctx, updatePaymentMethod,
+		arg.ID,
+		arg.WebsiteID,
+		arg.Name,
+		arg.Kind,
+		arg.Active,
+	)
+	var i PaymentMethod
+	err := row.Scan(
+		&i.ID,
+		&i.WebsiteID,
+		&i.Name,
+		&i.Kind,
+		&i.Active,
+	)
+	return i, err
+}
+
+const updateUserActive = `-- name: UpdateUserActive :execrows
+UPDATE users SET active = $2, updated_at = now() WHERE id = $1
+`
+
+type UpdateUserActiveParams struct {
+	ID     pgtype.UUID
+	Active bool
+}
+
+func (q *Queries) UpdateUserActive(ctx context.Context, arg UpdateUserActiveParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateUserActive, arg.ID, arg.Active)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateUserPassword = `-- name: UpdateUserPassword :execrows
+UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1
+`
+
+type UpdateUserPasswordParams struct {
+	ID           pgtype.UUID
+	PasswordHash string
+}
+
+func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateUserPassword, arg.ID, arg.PasswordHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateUserProfile = `-- name: UpdateUserProfile :one
+UPDATE users SET name = $2, phone = $3, locale = $4, updated_at = now()
+WHERE id = $1
+RETURNING id, name, email, password_hash, active, created_at, updated_at, phone, locale
+`
+
+type UpdateUserProfileParams struct {
+	ID     pgtype.UUID
+	Name   string
+	Phone  string
+	Locale string
+}
+
+func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error) {
+	row := q.db.QueryRow(ctx, updateUserProfile,
+		arg.ID,
+		arg.Name,
+		arg.Phone,
+		arg.Locale,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.PasswordHash,
+		&i.Active,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Phone,
+		&i.Locale,
+	)
+	return i, err
+}
+
+const updateWebsite = `-- name: UpdateWebsite :one
+UPDATE websites SET name = $2, currency = $3, timezone = $4, locale = $5, updated_at = now()
+WHERE id = $1
+RETURNING id, name, slug, currency, timezone, locale, active, created_at, updated_at
+`
+
+type UpdateWebsiteParams struct {
+	ID       pgtype.UUID
+	Name     string
+	Currency string
+	Timezone string
+	Locale   string
+}
+
+func (q *Queries) UpdateWebsite(ctx context.Context, arg UpdateWebsiteParams) (Website, error) {
+	row := q.db.QueryRow(ctx, updateWebsite,
+		arg.ID,
+		arg.Name,
+		arg.Currency,
+		arg.Timezone,
+		arg.Locale,
+	)
+	var i Website
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Currency,
+		&i.Timezone,
+		&i.Locale,
+		&i.Active,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -930,6 +1356,31 @@ type UpsertMembershipParams struct {
 func (q *Queries) UpsertMembership(ctx context.Context, arg UpsertMembershipParams) error {
 	_, err := q.db.Exec(ctx, upsertMembership, arg.WebsiteID, arg.UserID, arg.Role)
 	return err
+}
+
+const upsertPaymentMethod = `-- name: UpsertPaymentMethod :one
+INSERT INTO payment_methods (website_id, name, kind) VALUES ($1, $2, $3)
+ON CONFLICT (website_id, name) DO UPDATE SET kind = EXCLUDED.kind, active = true
+RETURNING id, website_id, name, kind, active
+`
+
+type UpsertPaymentMethodParams struct {
+	WebsiteID pgtype.UUID
+	Name      string
+	Kind      string
+}
+
+func (q *Queries) UpsertPaymentMethod(ctx context.Context, arg UpsertPaymentMethodParams) (PaymentMethod, error) {
+	row := q.db.QueryRow(ctx, upsertPaymentMethod, arg.WebsiteID, arg.Name, arg.Kind)
+	var i PaymentMethod
+	err := row.Scan(
+		&i.ID,
+		&i.WebsiteID,
+		&i.Name,
+		&i.Kind,
+		&i.Active,
+	)
+	return i, err
 }
 
 const upsertProduct = `-- name: UpsertProduct :one
@@ -1041,6 +1492,59 @@ func (q *Queries) UpsertUnit(ctx context.Context, arg UpsertUnitParams) (Unit, e
 		&i.Name,
 		&i.Symbol,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const upsertWebsiteSettings = `-- name: UpsertWebsiteSettings :one
+INSERT INTO website_settings (website_id, tax_enabled, tax_rate_bps, service_charge_enabled, service_charge_bps, rounding_minor, allow_negative_stock, low_stock_threshold, require_shift, transaction_number_format, receipt_copies)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (website_id) DO UPDATE SET tax_enabled = EXCLUDED.tax_enabled, tax_rate_bps = EXCLUDED.tax_rate_bps, service_charge_enabled = EXCLUDED.service_charge_enabled, service_charge_bps = EXCLUDED.service_charge_bps, rounding_minor = EXCLUDED.rounding_minor, allow_negative_stock = EXCLUDED.allow_negative_stock, low_stock_threshold = EXCLUDED.low_stock_threshold, require_shift = EXCLUDED.require_shift, transaction_number_format = EXCLUDED.transaction_number_format, receipt_copies = EXCLUDED.receipt_copies, updated_at = now()
+RETURNING website_id, tax_enabled, tax_rate_bps, service_charge_enabled, service_charge_bps, rounding_minor, allow_negative_stock, low_stock_threshold, require_shift, transaction_number_format, receipt_copies, updated_at
+`
+
+type UpsertWebsiteSettingsParams struct {
+	WebsiteID               pgtype.UUID
+	TaxEnabled              bool
+	TaxRateBps              int32
+	ServiceChargeEnabled    bool
+	ServiceChargeBps        int32
+	RoundingMinor           int64
+	AllowNegativeStock      bool
+	LowStockThreshold       int32
+	RequireShift            bool
+	TransactionNumberFormat string
+	ReceiptCopies           int32
+}
+
+func (q *Queries) UpsertWebsiteSettings(ctx context.Context, arg UpsertWebsiteSettingsParams) (WebsiteSetting, error) {
+	row := q.db.QueryRow(ctx, upsertWebsiteSettings,
+		arg.WebsiteID,
+		arg.TaxEnabled,
+		arg.TaxRateBps,
+		arg.ServiceChargeEnabled,
+		arg.ServiceChargeBps,
+		arg.RoundingMinor,
+		arg.AllowNegativeStock,
+		arg.LowStockThreshold,
+		arg.RequireShift,
+		arg.TransactionNumberFormat,
+		arg.ReceiptCopies,
+	)
+	var i WebsiteSetting
+	err := row.Scan(
+		&i.WebsiteID,
+		&i.TaxEnabled,
+		&i.TaxRateBps,
+		&i.ServiceChargeEnabled,
+		&i.ServiceChargeBps,
+		&i.RoundingMinor,
+		&i.AllowNegativeStock,
+		&i.LowStockThreshold,
+		&i.RequireShift,
+		&i.TransactionNumberFormat,
+		&i.ReceiptCopies,
+		&i.UpdatedAt,
 	)
 	return i, err
 }

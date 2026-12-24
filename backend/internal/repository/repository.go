@@ -10,12 +10,33 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
+var ErrConflict = errors.New("conflict")
+
 type Repository interface {
 	UserByEmail(ctx context.Context, email string) (domain.AuthUser, error)
 	UserByID(ctx context.Context, id string) (domain.AuthUser, error)
 	Membership(ctx context.Context, websiteID, userID string) (domain.Membership, error)
 	WebsitesForUser(ctx context.Context, userID string) ([]domain.Website, error)
 	Brand(ctx context.Context, websiteID string) (domain.Brand, error)
+	WebsiteByID(ctx context.Context, websiteID string) (domain.Website, error)
+	CreateWebsiteForUser(ctx context.Context, userID string, website domain.Website, brand domain.Brand) (domain.Website, error)
+	UpdateWebsite(ctx context.Context, website domain.Website) (domain.Website, error)
+	UpdateBrand(ctx context.Context, brand domain.Brand) (domain.Brand, error)
+	Settings(ctx context.Context, websiteID string) (domain.WebsiteSettings, error)
+	UpdateSettings(ctx context.Context, settings domain.WebsiteSettings) (domain.WebsiteSettings, error)
+	WebsiteUsers(ctx context.Context, websiteID string) ([]domain.WebsiteUser, error)
+	CountWebsiteOwners(ctx context.Context, websiteID string) (int, error)
+	AddWebsiteUser(ctx context.Context, websiteID, name, email, phone, locale, passwordHash string, role domain.Role) (domain.WebsiteUser, bool, error)
+	UpdateMembershipRole(ctx context.Context, websiteID, userID string, role domain.Role) error
+	RemoveMembership(ctx context.Context, websiteID, userID string) error
+	SetUserActive(ctx context.Context, userID string, active bool) error
+	UpdateProfile(ctx context.Context, userID, name, phone, locale string) (domain.AuthUser, error)
+	UpdatePassword(ctx context.Context, userID, passwordHash string) error
+	RevokeUserSessionsExcept(ctx context.Context, userID, sessionID string) error
+	RevokeUserSessions(ctx context.Context, userID string) error
+	PaymentMethods(ctx context.Context, websiteID string) ([]domain.PaymentMethod, error)
+	AddPaymentMethod(ctx context.Context, method domain.PaymentMethod) (domain.PaymentMethod, error)
+	UpdatePaymentMethod(ctx context.Context, method domain.PaymentMethod) (domain.PaymentMethod, error)
 
 	CreateSession(ctx context.Context, userID, refreshTokenHash, userAgent string, expiresAt time.Time) (domain.Session, error)
 	SessionByID(ctx context.Context, id string) (domain.Session, error)

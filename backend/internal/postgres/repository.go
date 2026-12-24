@@ -9,6 +9,7 @@ import (
 	"github.com/efzynx/MyPOS/backend/internal/domain"
 	"github.com/efzynx/MyPOS/backend/internal/repository"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -64,12 +65,16 @@ func mapErr(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return repository.ErrNotFound
 	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return repository.ErrConflict
+	}
 	return err
 }
 
 func authUser(user db.User) domain.AuthUser {
 	return domain.AuthUser{
-		User:         domain.User{ID: uuidString(user.ID), Name: user.Name, Email: user.Email},
+		User:         domain.User{ID: uuidString(user.ID), Name: user.Name, Email: user.Email, Phone: user.Phone, Locale: user.Locale},
 		PasswordHash: user.PasswordHash,
 		Active:       user.Active,
 	}
@@ -305,7 +310,7 @@ func (r *Repository) AddCategory(ctx context.Context, websiteID, name string) (d
 	}
 	row, err := r.queries.CreateCategory(ctx, db.CreateCategoryParams{WebsiteID: id, Name: name})
 	if err != nil {
-		return domain.Category{}, err
+		return domain.Category{}, mapErr(err)
 	}
 	return domain.Category{ID: uuidString(row.ID), WebsiteID: uuidString(row.WebsiteID), Name: row.Name}, nil
 }
@@ -337,7 +342,7 @@ func (r *Repository) AddUnit(ctx context.Context, websiteID, name, symbol string
 	}
 	row, err := r.queries.CreateUnit(ctx, db.CreateUnitParams{WebsiteID: id, Name: name, Symbol: symbol})
 	if err != nil {
-		return domain.Unit{}, err
+		return domain.Unit{}, mapErr(err)
 	}
 	return domain.Unit{ID: uuidString(row.ID), WebsiteID: uuidString(row.WebsiteID), Name: row.Name, Symbol: row.Symbol}, nil
 }
@@ -423,7 +428,7 @@ func (r *Repository) AddProduct(ctx context.Context, value domain.Product) (doma
 		PriceMinor: value.PriceMinor, CostMinor: value.CostMinor, TrackStock: value.TrackStock,
 	})
 	if err != nil {
-		return domain.Product{}, err
+		return domain.Product{}, mapErr(err)
 	}
 	return product(row), nil
 }
@@ -469,7 +474,7 @@ func (r *Repository) AddRawMaterial(ctx context.Context, value domain.RawMateria
 		WebsiteID: websiteID, UnitID: unitID, Sku: value.SKU, Name: value.Name, CostMinor: value.CostMinor,
 	})
 	if err != nil {
-		return domain.RawMaterial{}, err
+		return domain.RawMaterial{}, mapErr(err)
 	}
 	return rawMaterial(row), nil
 }
@@ -481,4 +486,387 @@ func (r *Repository) Audit(ctx context.Context, websiteID, userID, action, entit
 		WebsiteID: websiteUUID, UserID: userUUID, Action: action,
 		EntityType: entityType, EntityID: entityID, Detail: []byte("{}"),
 	})
+}
+
+func website(row db.Website) domain.Website {
+	return domain.Website{
+		ID: uuidString(row.ID), Name: row.Name, Slug: row.Slug,
+		Currency: row.Currency, Timezone: row.Timezone, Locale: row.Locale,
+	}
+}
+
+func (r *Repository) WebsiteByID(ctx context.Context, websiteID string) (domain.Website, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return domain.Website{}, err
+	}
+	row, err := r.queries.GetWebsite(ctx, id)
+	if err != nil {
+		return domain.Website{}, mapErr(err)
+	}
+	return website(row), nil
+}
+
+func (r *Repository) CreateWebsiteForUser(ctx context.Context, userID string, value domain.Website, brand domain.Brand) (domain.Website, error) {
+	userUUID, err := parseUUID(userID)
+	if err != nil {
+		return domain.Website{}, err
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return domain.Website{}, err
+	}
+	defer tx.Rollback(ctx)
+	queries := r.queries.WithTx(tx)
+	created, err := queries.CreateNewWebsite(ctx, db.CreateNewWebsiteParams{
+		Name: value.Name, Slug: value.Slug, Currency: value.Currency,
+		Timezone: value.Timezone, Locale: value.Locale,
+	})
+	if err != nil {
+		return domain.Website{}, mapErr(err)
+	}
+	if _, err := queries.UpsertBrandConfig(ctx, db.UpsertBrandConfigParams{
+		WebsiteID: created.ID, Name: brand.Name, Initials: brand.Initials,
+		Tagline: brand.Tagline, AccentColor: brand.AccentColor, Address: brand.Address,
+		Phone: brand.Phone, Email: brand.Email, ReceiptHeader: brand.ReceiptHeader,
+		ReceiptFooter: brand.ReceiptFooter,
+	}); err != nil {
+		return domain.Website{}, mapErr(err)
+	}
+	defaults := domain.DefaultWebsiteSettings(uuidString(created.ID))
+	if _, err := queries.UpsertWebsiteSettings(ctx, settingsParams(created.ID, defaults)); err != nil {
+		return domain.Website{}, err
+	}
+	if _, err := queries.UpsertPaymentMethod(ctx, db.UpsertPaymentMethodParams{
+		WebsiteID: created.ID, Name: "Cash", Kind: "cash",
+	}); err != nil {
+		return domain.Website{}, err
+	}
+	if err := queries.UpsertMembership(ctx, db.UpsertMembershipParams{
+		WebsiteID: created.ID, UserID: userUUID, Role: string(domain.RoleOwner),
+	}); err != nil {
+		return domain.Website{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Website{}, mapErr(err)
+	}
+	return website(created), nil
+}
+
+func (r *Repository) UpdateWebsite(ctx context.Context, value domain.Website) (domain.Website, error) {
+	id, err := parseUUID(value.ID)
+	if err != nil {
+		return domain.Website{}, err
+	}
+	row, err := r.queries.UpdateWebsite(ctx, db.UpdateWebsiteParams{
+		ID: id, Name: value.Name, Currency: value.Currency,
+		Timezone: value.Timezone, Locale: value.Locale,
+	})
+	if err != nil {
+		return domain.Website{}, mapErr(err)
+	}
+	return website(row), nil
+}
+
+func (r *Repository) UpdateBrand(ctx context.Context, brand domain.Brand) (domain.Brand, error) {
+	websiteID, err := parseUUID(brand.WebsiteID)
+	if err != nil {
+		return domain.Brand{}, err
+	}
+	row, err := r.queries.UpsertBrandConfig(ctx, db.UpsertBrandConfigParams{
+		WebsiteID: websiteID, Name: brand.Name, Initials: brand.Initials,
+		Tagline: brand.Tagline, AccentColor: brand.AccentColor, Address: brand.Address,
+		Phone: brand.Phone, Email: brand.Email, ReceiptHeader: brand.ReceiptHeader,
+		ReceiptFooter: brand.ReceiptFooter,
+	})
+	if err != nil {
+		return domain.Brand{}, mapErr(err)
+	}
+	return domain.Brand{
+		WebsiteID: uuidString(row.WebsiteID), Name: row.Name, Initials: row.Initials,
+		Tagline: row.Tagline, AccentColor: row.AccentColor, Address: row.Address,
+		Phone: row.Phone, Email: row.Email, ReceiptHeader: row.ReceiptHeader,
+		ReceiptFooter: row.ReceiptFooter,
+	}, nil
+}
+
+func settings(row db.WebsiteSetting) domain.WebsiteSettings {
+	return domain.WebsiteSettings{
+		WebsiteID: uuidString(row.WebsiteID), TaxEnabled: row.TaxEnabled,
+		TaxRateBps: int(row.TaxRateBps), ServiceChargeEnabled: row.ServiceChargeEnabled,
+		ServiceChargeBps: int(row.ServiceChargeBps), RoundingMinor: row.RoundingMinor,
+		AllowNegativeStock: row.AllowNegativeStock, LowStockThreshold: int(row.LowStockThreshold),
+		RequireShift: row.RequireShift, TransactionNumberFormat: row.TransactionNumberFormat,
+		ReceiptCopies: int(row.ReceiptCopies),
+	}
+}
+
+func settingsParams(websiteID pgtype.UUID, value domain.WebsiteSettings) db.UpsertWebsiteSettingsParams {
+	return db.UpsertWebsiteSettingsParams{
+		WebsiteID: websiteID, TaxEnabled: value.TaxEnabled, TaxRateBps: int32(value.TaxRateBps),
+		ServiceChargeEnabled: value.ServiceChargeEnabled, ServiceChargeBps: int32(value.ServiceChargeBps),
+		RoundingMinor: value.RoundingMinor, AllowNegativeStock: value.AllowNegativeStock,
+		LowStockThreshold: int32(value.LowStockThreshold), RequireShift: value.RequireShift,
+		TransactionNumberFormat: value.TransactionNumberFormat, ReceiptCopies: int32(value.ReceiptCopies),
+	}
+}
+
+func (r *Repository) Settings(ctx context.Context, websiteID string) (domain.WebsiteSettings, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return domain.WebsiteSettings{}, err
+	}
+	row, err := r.queries.GetWebsiteSettings(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.DefaultWebsiteSettings(websiteID), nil
+	}
+	if err != nil {
+		return domain.WebsiteSettings{}, err
+	}
+	return settings(row), nil
+}
+
+func (r *Repository) UpdateSettings(ctx context.Context, value domain.WebsiteSettings) (domain.WebsiteSettings, error) {
+	id, err := parseUUID(value.WebsiteID)
+	if err != nil {
+		return domain.WebsiteSettings{}, err
+	}
+	row, err := r.queries.UpsertWebsiteSettings(ctx, settingsParams(id, value))
+	if err != nil {
+		return domain.WebsiteSettings{}, mapErr(err)
+	}
+	return settings(row), nil
+}
+
+func (r *Repository) WebsiteUsers(ctx context.Context, websiteID string) ([]domain.WebsiteUser, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.queries.ListWebsiteUsers(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.WebsiteUser, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, domain.WebsiteUser{
+			User: domain.User{
+				ID: uuidString(row.ID), Name: row.Name, Email: row.Email,
+				Phone: row.Phone, Locale: row.Locale,
+			},
+			Role: domain.Role(row.Role), Active: row.Active,
+		})
+	}
+	return out, nil
+}
+
+func (r *Repository) CountWebsiteOwners(ctx context.Context, websiteID string) (int, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return 0, err
+	}
+	count, err := r.queries.CountWebsiteOwners(ctx, id)
+	return int(count), err
+}
+
+func (r *Repository) AddWebsiteUser(ctx context.Context, websiteID, name, email, phone, locale, passwordHash string, role domain.Role) (domain.WebsiteUser, bool, error) {
+	websiteUUID, err := parseUUID(websiteID)
+	if err != nil {
+		return domain.WebsiteUser{}, false, err
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return domain.WebsiteUser{}, false, err
+	}
+	defer tx.Rollback(ctx)
+	queries := r.queries.WithTx(tx)
+	created := false
+	user, err := queries.GetUserByEmail(ctx, email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		user, err = queries.CreateManagedUser(ctx, db.CreateManagedUserParams{
+			Name: name, Email: email, Phone: phone, Locale: locale, PasswordHash: passwordHash,
+		})
+		created = err == nil
+	}
+	if err != nil {
+		return domain.WebsiteUser{}, false, mapErr(err)
+	}
+	if _, err := queries.GetMembership(ctx, db.GetMembershipParams{WebsiteID: websiteUUID, UserID: user.ID}); err == nil {
+		return domain.WebsiteUser{}, created, repository.ErrConflict
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return domain.WebsiteUser{}, created, err
+	}
+	if err := queries.UpsertMembership(ctx, db.UpsertMembershipParams{
+		WebsiteID: websiteUUID, UserID: user.ID, Role: string(role),
+	}); err != nil {
+		return domain.WebsiteUser{}, created, mapErr(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.WebsiteUser{}, created, mapErr(err)
+	}
+	return domain.WebsiteUser{User: authUser(user).User, Role: role, Active: user.Active}, created, nil
+}
+
+func (r *Repository) UpdateMembershipRole(ctx context.Context, websiteID, userID string, role domain.Role) error {
+	websiteUUID, err := parseUUID(websiteID)
+	if err != nil {
+		return err
+	}
+	userUUID, err := parseUUID(userID)
+	if err != nil {
+		return err
+	}
+	rows, err := r.queries.UpdateMembershipRole(ctx, db.UpdateMembershipRoleParams{
+		WebsiteID: websiteUUID, UserID: userUUID, Role: string(role),
+	})
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return repository.ErrNotFound
+	}
+	return nil
+}
+
+func (r *Repository) RemoveMembership(ctx context.Context, websiteID, userID string) error {
+	websiteUUID, err := parseUUID(websiteID)
+	if err != nil {
+		return err
+	}
+	userUUID, err := parseUUID(userID)
+	if err != nil {
+		return err
+	}
+	rows, err := r.queries.DeleteMembership(ctx, db.DeleteMembershipParams{WebsiteID: websiteUUID, UserID: userUUID})
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return repository.ErrNotFound
+	}
+	return nil
+}
+
+func (r *Repository) SetUserActive(ctx context.Context, userID string, active bool) error {
+	userUUID, err := parseUUID(userID)
+	if err != nil {
+		return err
+	}
+	rows, err := r.queries.UpdateUserActive(ctx, db.UpdateUserActiveParams{ID: userUUID, Active: active})
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return repository.ErrNotFound
+	}
+	if !active {
+		_, err = r.queries.RevokeUserSessions(ctx, userUUID)
+	}
+	return err
+}
+
+func (r *Repository) UpdateProfile(ctx context.Context, userID, name, phone, locale string) (domain.AuthUser, error) {
+	userUUID, err := parseUUID(userID)
+	if err != nil {
+		return domain.AuthUser{}, err
+	}
+	user, err := r.queries.UpdateUserProfile(ctx, db.UpdateUserProfileParams{
+		ID: userUUID, Name: name, Phone: phone, Locale: locale,
+	})
+	if err != nil {
+		return domain.AuthUser{}, mapErr(err)
+	}
+	return authUser(user), nil
+}
+
+func (r *Repository) UpdatePassword(ctx context.Context, userID, passwordHash string) error {
+	userUUID, err := parseUUID(userID)
+	if err != nil {
+		return err
+	}
+	rows, err := r.queries.UpdateUserPassword(ctx, db.UpdateUserPasswordParams{ID: userUUID, PasswordHash: passwordHash})
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return repository.ErrNotFound
+	}
+	return nil
+}
+
+func (r *Repository) RevokeUserSessionsExcept(ctx context.Context, userID, sessionID string) error {
+	userUUID, err := parseUUID(userID)
+	if err != nil {
+		return err
+	}
+	sessionUUID, err := parseUUID(sessionID)
+	if err != nil {
+		return err
+	}
+	_, err = r.queries.RevokeUserSessionsExcept(ctx, db.RevokeUserSessionsExceptParams{UserID: userUUID, ID: sessionUUID})
+	return err
+}
+
+func (r *Repository) RevokeUserSessions(ctx context.Context, userID string) error {
+	userUUID, err := parseUUID(userID)
+	if err != nil {
+		return err
+	}
+	_, err = r.queries.RevokeUserSessions(ctx, userUUID)
+	return err
+}
+
+func paymentMethod(row db.PaymentMethod) domain.PaymentMethod {
+	return domain.PaymentMethod{
+		ID: uuidString(row.ID), WebsiteID: uuidString(row.WebsiteID),
+		Name: row.Name, Kind: row.Kind, Active: row.Active,
+	}
+}
+
+func (r *Repository) PaymentMethods(ctx context.Context, websiteID string) ([]domain.PaymentMethod, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.queries.ListPaymentMethods(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.PaymentMethod, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, paymentMethod(row))
+	}
+	return out, nil
+}
+
+func (r *Repository) AddPaymentMethod(ctx context.Context, method domain.PaymentMethod) (domain.PaymentMethod, error) {
+	websiteID, err := parseUUID(method.WebsiteID)
+	if err != nil {
+		return domain.PaymentMethod{}, err
+	}
+	row, err := r.queries.CreatePaymentMethod(ctx, db.CreatePaymentMethodParams{
+		WebsiteID: websiteID, Name: method.Name, Kind: method.Kind, Active: method.Active,
+	})
+	if err != nil {
+		return domain.PaymentMethod{}, mapErr(err)
+	}
+	return paymentMethod(row), nil
+}
+
+func (r *Repository) UpdatePaymentMethod(ctx context.Context, method domain.PaymentMethod) (domain.PaymentMethod, error) {
+	id, err := parseUUID(method.ID)
+	if err != nil {
+		return domain.PaymentMethod{}, err
+	}
+	websiteID, err := parseUUID(method.WebsiteID)
+	if err != nil {
+		return domain.PaymentMethod{}, err
+	}
+	row, err := r.queries.UpdatePaymentMethod(ctx, db.UpdatePaymentMethodParams{
+		ID: id, WebsiteID: websiteID, Name: method.Name, Kind: method.Kind, Active: method.Active,
+	})
+	if err != nil {
+		return domain.PaymentMethod{}, mapErr(err)
+	}
+	return paymentMethod(row), nil
 }

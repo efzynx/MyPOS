@@ -58,6 +58,22 @@ func New(repo repository.Repository, cfg config.Config, logger *slog.Logger) htt
 	mux.Handle("GET /api/v1/me", api.auth(http.HandlerFunc(api.me)))
 	mux.Handle("GET /api/v1/websites", api.auth(http.HandlerFunc(api.websites)))
 	mux.Handle("GET /api/v1/websites/{website_id}/brand", api.auth(http.HandlerFunc(api.brand)))
+	mux.Handle("POST /api/v1/websites", api.auth(http.HandlerFunc(api.createWebsite)))
+	mux.Handle("GET /api/v1/websites/{website_id}", api.auth(http.HandlerFunc(api.getWebsite)))
+	mux.Handle("PATCH /api/v1/websites/{website_id}", api.auth(http.HandlerFunc(api.updateWebsite)))
+	mux.Handle("PUT /api/v1/websites/{website_id}/brand", api.auth(http.HandlerFunc(api.updateBrand)))
+	mux.Handle("GET /api/v1/websites/{website_id}/settings", api.auth(http.HandlerFunc(api.getSettings)))
+	mux.Handle("PATCH /api/v1/websites/{website_id}/settings", api.auth(http.HandlerFunc(api.updateSettings)))
+	mux.Handle("GET /api/v1/websites/{website_id}/users", api.auth(http.HandlerFunc(api.listWebsiteUsers)))
+	mux.Handle("POST /api/v1/websites/{website_id}/users", api.auth(http.HandlerFunc(api.createWebsiteUser)))
+	mux.Handle("PATCH /api/v1/websites/{website_id}/users/{user_id}", api.auth(http.HandlerFunc(api.updateWebsiteUser)))
+	mux.Handle("DELETE /api/v1/websites/{website_id}/users/{user_id}", api.auth(http.HandlerFunc(api.removeWebsiteUser)))
+	mux.Handle("POST /api/v1/websites/{website_id}/users/{user_id}/revoke-sessions", api.auth(http.HandlerFunc(api.revokeWebsiteUserSessions)))
+	mux.Handle("GET /api/v1/websites/{website_id}/payment-methods", api.auth(http.HandlerFunc(api.listPaymentMethods)))
+	mux.Handle("POST /api/v1/websites/{website_id}/payment-methods", api.auth(http.HandlerFunc(api.createPaymentMethod)))
+	mux.Handle("PATCH /api/v1/websites/{website_id}/payment-methods/{method_id}", api.auth(http.HandlerFunc(api.updatePaymentMethod)))
+	mux.Handle("PATCH /api/v1/me", api.auth(http.HandlerFunc(api.updateProfile)))
+	mux.Handle("POST /api/v1/me/password", api.auth(http.HandlerFunc(api.changePassword)))
 	mux.Handle("GET /api/v1/websites/{website_id}/categories", api.auth(http.HandlerFunc(api.listCategories)))
 	mux.Handle("POST /api/v1/websites/{website_id}/categories", api.auth(http.HandlerFunc(api.createCategory)))
 	mux.Handle("GET /api/v1/websites/{website_id}/units", api.auth(http.HandlerFunc(api.listUnits)))
@@ -521,7 +537,7 @@ func (a *API) createCategory(w http.ResponseWriter, r *http.Request) {
 	}
 	created, err := a.repo.AddCategory(r.Context(), membership.WebsiteID, strings.TrimSpace(req.Name))
 	if err != nil {
-		a.writeInternalError(w, r, err)
+		a.writeRepoError(w, r, err, "website_not_found", "Website was not found")
 		return
 	}
 	_ = a.repo.Audit(r.Context(), membership.WebsiteID, currentUser(r).ID, "category.create", "category", created.ID)
@@ -559,7 +575,7 @@ func (a *API) createUnit(w http.ResponseWriter, r *http.Request) {
 	}
 	created, err := a.repo.AddUnit(r.Context(), membership.WebsiteID, strings.TrimSpace(req.Name), strings.TrimSpace(req.Symbol))
 	if err != nil {
-		a.writeInternalError(w, r, err)
+		a.writeRepoError(w, r, err, "website_not_found", "Website was not found")
 		return
 	}
 	writeJSON(w, http.StatusCreated, created)
@@ -639,7 +655,7 @@ func (a *API) createProduct(w http.ResponseWriter, r *http.Request) {
 	req.WebsiteID = membership.WebsiteID
 	created, err := a.repo.AddProduct(r.Context(), req)
 	if err != nil {
-		a.writeInternalError(w, r, err)
+		a.writeRepoError(w, r, err, "website_not_found", "Website was not found")
 		return
 	}
 	_ = a.repo.Audit(r.Context(), membership.WebsiteID, currentUser(r).ID, "product.create", "product", created.ID)
@@ -680,7 +696,7 @@ func (a *API) createRawMaterial(w http.ResponseWriter, r *http.Request) {
 	req.WebsiteID = membership.WebsiteID
 	created, err := a.repo.AddRawMaterial(r.Context(), req)
 	if err != nil {
-		a.writeInternalError(w, r, err)
+		a.writeRepoError(w, r, err, "website_not_found", "Website was not found")
 		return
 	}
 	writeJSON(w, http.StatusCreated, created)

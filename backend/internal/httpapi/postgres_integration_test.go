@@ -77,4 +77,21 @@ func TestPostgresFoundationFlow(t *testing.T) {
 	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/categories", cashier.AccessToken, `{"name":"Drinks"}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("cashier create category status = %d, want 403", rec.Code)
 	}
+
+	// Management flow against PostgreSQL.
+	if rec := request(handler, http.MethodPatch, "/api/v1/websites/"+websiteID+"/settings", owner.AccessToken, `{"tax_enabled":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("update settings status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodGet, "/api/v1/websites/"+websiteID+"/users", owner.AccessToken, ""); rec.Code != http.StatusOK {
+		t.Fatalf("list users status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/users", owner.AccessToken, `{"name":"PG Cashier","email":"pg@demo.mypos.local","password":"pg-password","role":"cashier"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create user status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites", other.AccessToken, `{"name":"Takeover","slug":"demo"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate slug status = %d, want 409", rec.Code)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites", owner.AccessToken, `{"name":"PG Second","slug":"pg-second"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create website status = %d, body = %s", rec.Code, rec.Body.String())
+	}
 }

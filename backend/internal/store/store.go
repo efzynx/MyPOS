@@ -28,6 +28,8 @@ type Store struct {
 	suppliers    map[string]domain.Supplier
 	products     map[string]domain.Product
 	rawMaterials map[string]domain.RawMaterial
+	settings     map[string]domain.WebsiteSettings
+	payments     map[string]domain.PaymentMethod
 	sequence     int
 }
 
@@ -50,16 +52,18 @@ func NewSeeded(dummyPassword string) *Store {
 		suppliers:    map[string]domain.Supplier{},
 		products:     map[string]domain.Product{},
 		rawMaterials: map[string]domain.RawMaterial{},
+		settings:     map[string]domain.WebsiteSettings{},
+		payments:     map[string]domain.PaymentMethod{},
 	}
 	s.websites["web_demo"] = domain.Website{ID: "web_demo", Name: "Demo Store", Slug: "demo", Currency: "IDR", Timezone: "Asia/Jakarta", Locale: "en"}
 	s.websites["web_other"] = domain.Website{ID: "web_other", Name: "Other Demo Store", Slug: "other-demo", Currency: "IDR", Timezone: "Asia/Jakarta", Locale: "id"}
 	s.brands["web_demo"] = domain.Brand{WebsiteID: "web_demo", Name: "MyPOS", Initials: "MP", Tagline: "Dummy template store", AccentColor: "#087f5b", ReceiptHeader: "MYPOS", ReceiptFooter: "Thank you"}
 	s.brands["web_other"] = domain.Brand{WebsiteID: "web_other", Name: "MyPOS Blue", Initials: "MP", Tagline: "Dummy template store", AccentColor: "#175cd3", ReceiptHeader: "MYPOS BLUE", ReceiptFooter: "Thank you"}
 	for _, user := range []domain.User{
-		{ID: "usr_owner", Name: "Demo Owner", Email: "owner@demo.mypos.local"},
-		{ID: "usr_warehouse", Name: "Demo Warehouse Admin", Email: "warehouse@demo.mypos.local"},
-		{ID: "usr_cashier", Name: "Demo Cashier", Email: "cashier@demo.mypos.local"},
-		{ID: "usr_other_owner", Name: "Other Demo Owner", Email: "other@demo.mypos.local"},
+		{ID: "usr_owner", Name: "Demo Owner", Email: "owner@demo.mypos.local", Locale: "en"},
+		{ID: "usr_warehouse", Name: "Demo Warehouse Admin", Email: "warehouse@demo.mypos.local", Locale: "en"},
+		{ID: "usr_cashier", Name: "Demo Cashier", Email: "cashier@demo.mypos.local", Locale: "en"},
+		{ID: "usr_other_owner", Name: "Other Demo Owner", Email: "other@demo.mypos.local", Locale: "id"},
 	} {
 		s.users[user.ID] = domain.AuthUser{User: user, PasswordHash: passwordHash, Active: true}
 		s.usersByEmail[user.Email] = user.ID
@@ -74,6 +78,10 @@ func NewSeeded(dummyPassword string) *Store {
 	s.units["unit_piece"] = domain.Unit{ID: "unit_piece", WebsiteID: "web_demo", Name: "Piece", Symbol: "pc"}
 	s.suppliers["sup_demo"] = domain.Supplier{ID: "sup_demo", WebsiteID: "web_demo", Name: "Demo Supplier"}
 	s.products["prd_demo"] = domain.Product{ID: "prd_demo", WebsiteID: "web_demo", CategoryID: "cat_general", UnitID: "unit_piece", SKU: "DEMO-001", Name: "Dummy Product", Kind: "finished", PriceMinor: 1000000, CostMinor: 600000, TrackStock: true, Active: true}
+	s.settings["web_demo"] = domain.DefaultWebsiteSettings("web_demo")
+	s.settings["web_other"] = domain.DefaultWebsiteSettings("web_other")
+	s.payments["pay_cash_demo"] = domain.PaymentMethod{ID: "pay_cash_demo", WebsiteID: "web_demo", Name: "Cash", Kind: "cash", Active: true}
+	s.payments["pay_cash_other"] = domain.PaymentMethod{ID: "pay_cash_other", WebsiteID: "web_other", Name: "Cash", Kind: "cash", Active: true}
 	s.rawMaterials["raw_demo"] = domain.RawMaterial{ID: "raw_demo", WebsiteID: "web_demo", UnitID: "unit_piece", SKU: "RAW-001", Name: "Dummy Raw Material", CostMinor: 100000, Active: true}
 	return s
 }
@@ -363,4 +371,262 @@ func (s *Store) AddRawMaterial(_ context.Context, v domain.RawMaterial) (domain.
 
 func (s *Store) Audit(_ context.Context, _, _, _, _, _ string) error {
 	return nil
+}
+
+func (s *Store) WebsiteByID(_ context.Context, websiteID string) (domain.Website, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	website, ok := s.websites[websiteID]
+	if !ok {
+		return domain.Website{}, repository.ErrNotFound
+	}
+	return website, nil
+}
+
+func (s *Store) CreateWebsiteForUser(_ context.Context, userID string, website domain.Website, brand domain.Brand) (domain.Website, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.websites {
+		if existing.Slug == website.Slug {
+			return domain.Website{}, repository.ErrConflict
+		}
+	}
+	website.ID = s.nextID("web")
+	brand.WebsiteID = website.ID
+	s.websites[website.ID] = website
+	s.brands[website.ID] = brand
+	s.settings[website.ID] = domain.DefaultWebsiteSettings(website.ID)
+	payment := domain.PaymentMethod{ID: s.nextID("pay"), WebsiteID: website.ID, Name: "Cash", Kind: "cash", Active: true}
+	s.payments[payment.ID] = payment
+	s.memberships = append(s.memberships, domain.Membership{WebsiteID: website.ID, UserID: userID, Role: domain.RoleOwner})
+	return website, nil
+}
+
+func (s *Store) UpdateWebsite(_ context.Context, website domain.Website) (domain.Website, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, ok := s.websites[website.ID]
+	if !ok {
+		return domain.Website{}, repository.ErrNotFound
+	}
+	website.Slug = existing.Slug
+	s.websites[website.ID] = website
+	return website, nil
+}
+
+func (s *Store) UpdateBrand(_ context.Context, brand domain.Brand) (domain.Brand, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.websites[brand.WebsiteID]; !ok {
+		return domain.Brand{}, repository.ErrNotFound
+	}
+	s.brands[brand.WebsiteID] = brand
+	return brand, nil
+}
+
+func (s *Store) Settings(_ context.Context, websiteID string) (domain.WebsiteSettings, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	settings, ok := s.settings[websiteID]
+	if !ok {
+		if _, exists := s.websites[websiteID]; !exists {
+			return domain.WebsiteSettings{}, repository.ErrNotFound
+		}
+		return domain.DefaultWebsiteSettings(websiteID), nil
+	}
+	return settings, nil
+}
+
+func (s *Store) UpdateSettings(_ context.Context, settings domain.WebsiteSettings) (domain.WebsiteSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.websites[settings.WebsiteID]; !ok {
+		return domain.WebsiteSettings{}, repository.ErrNotFound
+	}
+	s.settings[settings.WebsiteID] = settings
+	return settings, nil
+}
+
+func (s *Store) WebsiteUsers(_ context.Context, websiteID string) ([]domain.WebsiteUser, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := []domain.WebsiteUser{}
+	for _, m := range s.memberships {
+		if m.WebsiteID != websiteID {
+			continue
+		}
+		user := s.users[m.UserID]
+		out = append(out, domain.WebsiteUser{User: user.User, Role: m.Role, Active: user.Active})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (s *Store) CountWebsiteOwners(_ context.Context, websiteID string) (int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	count := 0
+	for _, m := range s.memberships {
+		if m.WebsiteID == websiteID && m.Role == domain.RoleOwner && s.users[m.UserID].Active {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (s *Store) AddWebsiteUser(_ context.Context, websiteID, name, email, phone, locale, passwordHash string, role domain.Role) (domain.WebsiteUser, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.websites[websiteID]; !ok {
+		return domain.WebsiteUser{}, false, repository.ErrNotFound
+	}
+	created := false
+	userID, exists := s.usersByEmail[email]
+	if !exists {
+		userID = s.nextID("usr")
+		s.users[userID] = domain.AuthUser{
+			User:         domain.User{ID: userID, Name: name, Email: email, Phone: phone, Locale: locale},
+			PasswordHash: passwordHash, Active: true,
+		}
+		s.usersByEmail[email] = userID
+		created = true
+	}
+	for _, m := range s.memberships {
+		if m.WebsiteID == websiteID && m.UserID == userID {
+			return domain.WebsiteUser{}, created, repository.ErrConflict
+		}
+	}
+	s.memberships = append(s.memberships, domain.Membership{WebsiteID: websiteID, UserID: userID, Role: role})
+	user := s.users[userID]
+	return domain.WebsiteUser{User: user.User, Role: role, Active: user.Active}, created, nil
+}
+
+func (s *Store) UpdateMembershipRole(_ context.Context, websiteID, userID string, role domain.Role) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, m := range s.memberships {
+		if m.WebsiteID == websiteID && m.UserID == userID {
+			s.memberships[i].Role = role
+			return nil
+		}
+	}
+	return repository.ErrNotFound
+}
+
+func (s *Store) RemoveMembership(_ context.Context, websiteID, userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, m := range s.memberships {
+		if m.WebsiteID == websiteID && m.UserID == userID {
+			s.memberships = append(s.memberships[:i], s.memberships[i+1:]...)
+			return nil
+		}
+	}
+	return repository.ErrNotFound
+}
+
+func (s *Store) SetUserActive(_ context.Context, userID string, active bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.users[userID]
+	if !ok {
+		return repository.ErrNotFound
+	}
+	user.Active = active
+	s.users[userID] = user
+	if !active {
+		now := time.Now().UTC()
+		for id, session := range s.sessions {
+			if session.UserID == userID && session.RevokedAt == nil {
+				session.RevokedAt = &now
+				s.sessions[id] = session
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Store) UpdateProfile(_ context.Context, userID, name, phone, locale string) (domain.AuthUser, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.users[userID]
+	if !ok {
+		return domain.AuthUser{}, repository.ErrNotFound
+	}
+	user.Name = name
+	user.Phone = phone
+	user.Locale = locale
+	s.users[userID] = user
+	return user, nil
+}
+
+func (s *Store) UpdatePassword(_ context.Context, userID, passwordHash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.users[userID]
+	if !ok {
+		return repository.ErrNotFound
+	}
+	user.PasswordHash = passwordHash
+	s.users[userID] = user
+	return nil
+}
+
+func (s *Store) RevokeUserSessionsExcept(_ context.Context, userID, sessionID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UTC()
+	for id, session := range s.sessions {
+		if session.UserID == userID && id != sessionID && session.RevokedAt == nil {
+			session.RevokedAt = &now
+			s.sessions[id] = session
+		}
+	}
+	return nil
+}
+
+func (s *Store) RevokeUserSessions(_ context.Context, userID string) error {
+	return s.RevokeUserSessionsExcept(context.Background(), userID, "")
+}
+
+func (s *Store) PaymentMethods(_ context.Context, websiteID string) ([]domain.PaymentMethod, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := []domain.PaymentMethod{}
+	for _, method := range s.payments {
+		if method.WebsiteID == websiteID {
+			out = append(out, method)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (s *Store) AddPaymentMethod(_ context.Context, method domain.PaymentMethod) (domain.PaymentMethod, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.payments {
+		if existing.WebsiteID == method.WebsiteID && existing.Name == method.Name {
+			return domain.PaymentMethod{}, repository.ErrConflict
+		}
+	}
+	method.ID = s.nextID("pay")
+	s.payments[method.ID] = method
+	return method, nil
+}
+
+func (s *Store) UpdatePaymentMethod(_ context.Context, method domain.PaymentMethod) (domain.PaymentMethod, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, ok := s.payments[method.ID]
+	if !ok || existing.WebsiteID != method.WebsiteID {
+		return domain.PaymentMethod{}, repository.ErrNotFound
+	}
+	for _, other := range s.payments {
+		if other.ID != method.ID && other.WebsiteID == method.WebsiteID && other.Name == method.Name {
+			return domain.PaymentMethod{}, repository.ErrConflict
+		}
+	}
+	s.payments[method.ID] = method
+	return method, nil
 }

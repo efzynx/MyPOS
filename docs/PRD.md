@@ -607,3 +607,5 @@ Bagian berikut boleh kosong, dummy, atau TBD pada template dan diisi saat dipaka
 - Dummy template users, websites, brand presets, and master data are placeholders for client onboarding. They are not client data and do not settle raw-material, costing, return, payment, tax, hardware, or offline policy.
 
 - Login is now backed by stored password hashes and revocable sessions when PostgreSQL is configured. Dummy users still exist only as template seed data and must be replaced or removed for a client.
+
+- Owners can now manage websites, brand, users, settings, and payment methods. The last active owner of a website is protected from demotion, deactivation, and removal.
