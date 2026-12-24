@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 type Role string
 
 const (
@@ -105,4 +107,25 @@ func BrandPresets() []BrandPreset {
 		{ID: "mypos-terracotta", Name: "MyPOS Terracotta", AccentColor: "#b54708"},
 		{ID: "brand-netral", Name: "Brand Netral", AccentColor: "#6941c6"},
 	}
+}
+
+type AuthUser struct {
+	User
+	PasswordHash string
+	Active       bool
+}
+
+type Session struct {
+	ID                       string     `json:"id"`
+	UserID                   string     `json:"user_id"`
+	RefreshTokenHash         string     `json:"-"`
+	PreviousRefreshTokenHash string     `json:"-"`
+	UserAgent                string     `json:"user_agent"`
+	ExpiresAt                time.Time  `json:"expires_at"`
+	RevokedAt                *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt                time.Time  `json:"created_at"`
+}
+
+func (s Session) ActiveAt(now time.Time) bool {
+	return s.RevokedAt == nil && now.Before(s.ExpiresAt)
 }

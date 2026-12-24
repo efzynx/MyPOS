@@ -2,7 +2,7 @@
 
 MyPOS is a reusable POS, inventory, and accounting template that can be configured for each client, website, and brand. A new client project should not start from zero: the core, modules, documents, and configuration points are prepared first, then the client's business details are filled in or adjusted.
 
-The foundation scaffold is in place: a standalone Go API, a Next.js web client, an Android Compose client shell, the OpenAPI contract, and the first PostgreSQL migration. The backend still uses in-memory dummy seed data while the PostgreSQL repository is wired in, and Android still needs device verification.
+The foundation scaffold is in place: a standalone Go API, a Next.js web client, an Android Compose client shell, the OpenAPI contract, and PostgreSQL migrations. With `DATABASE_URL` set, the backend uses PostgreSQL through `pgx` and generated `sqlc` queries, bcrypt password hashes, short-lived access tokens bound to server-side sessions, and rotating refresh tokens that can be revoked. Without `DATABASE_URL`, it falls back to in-memory dummy data for local template work. Android still needs device verification.
 
 ## Locked stack
 
@@ -74,8 +74,10 @@ These placeholders are not final decisions and do not block preparation of the t
 Backend, from `backend/`:
 
 ```bash
-MYPOS_TOKEN_SECRET=change-this-secret \
-MYPOS_DUMMY_PASSWORD=change-this-dummy-password \
+export DATABASE_URL=postgres://mypos:mypos@localhost:5432/mypos?sslmode=disable
+export MYPOS_TOKEN_SECRET=change-this-secret
+go run ./cmd/migrate up
+MYPOS_SEED_PASSWORD=change-this-seed-password go run ./cmd/seed
 go run ./cmd/api
 ```
 

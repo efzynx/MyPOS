@@ -35,7 +35,7 @@ paths:
                       $ref: '#/components/schemas/BrandPreset'
   /api/v1/auth/login:
     post:
-      summary: Log in with a dummy template user
+      summary: Log in with email and password
       operationId: login
       requestBody:
         required: true
@@ -56,6 +56,70 @@ paths:
                 $ref: '#/components/schemas/LoginResponse'
         '401': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+
+  /api/v1/auth/refresh:
+    post:
+      summary: Rotate a refresh token and issue a new access token
+      operationId: refresh
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        '200':
+          description: Session refreshed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke the current session
+      operationId: logout
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204':
+          description: Session revoked
+        '401': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/sessions:
+    get:
+      summary: List active sessions for the current user
+      operationId: listSessions
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Active sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuthSession'
+        '401': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/sessions/{session_id}:
+    delete:
+      summary: Revoke one of the current user's sessions
+      operationId: revokeSession
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: Session revoked
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /api/v1/me:
     get:
       summary: Get the current user and accessible websites
@@ -425,12 +489,24 @@ components:
       type: object
       properties:
         access_token: { type: string }
+        access_expires_at: { type: string, format: date-time }
+        refresh_token: { type: string }
+        refresh_expires_at: { type: string, format: date-time }
         token_type: { type: string, example: Bearer }
         expires_at: { type: string, format: date-time }
+        session_id: { type: string }
         user: { $ref: '#/components/schemas/User' }
         websites:
           type: array
           items: { $ref: '#/components/schemas/Website' }
+    AuthSession:
+      type: object
+      properties:
+        id: { type: string }
+        user_agent: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        current: { type: boolean }
     Category:
       type: object
       properties:

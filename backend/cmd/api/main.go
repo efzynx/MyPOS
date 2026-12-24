@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"log/slog"
 	"net/http"
 	"os"
@@ -11,15 +13,47 @@ import (
 
 	"github.com/efzynx/MyPOS/backend/internal/config"
 	"github.com/efzynx/MyPOS/backend/internal/httpapi"
+	"github.com/efzynx/MyPOS/backend/internal/postgres"
+	"github.com/efzynx/MyPOS/backend/internal/repository"
 	"github.com/efzynx/MyPOS/backend/internal/store"
 )
 
 func main() {
 	cfg := config.Load()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	ctx := context.Background()
+
+	var repo repository.Repository
+	if cfg.DatabaseURL != "" {
+		if cfg.TokenSecret == "" {
+			logger.Error("MYPOS_TOKEN_SECRET is required when DATABASE_URL is set")
+			os.Exit(1)
+		}
+		postgresRepo, err := postgres.New(ctx, cfg.DatabaseURL)
+		if err != nil {
+			logger.Error("connect to PostgreSQL failed", "error", err)
+			os.Exit(1)
+		}
+		defer postgresRepo.Close()
+		repo = postgresRepo
+		logger.Info("using PostgreSQL repository")
+	} else {
+		if cfg.TokenSecret == "" {
+			buf := make([]byte, 32)
+			if _, err := rand.Read(buf); err != nil {
+				logger.Error("generate development token secret failed", "error", err)
+				os.Exit(1)
+			}
+			cfg.TokenSecret = hex.EncodeToString(buf)
+			logger.Warn("MYPOS_TOKEN_SECRET is not set, using an ephemeral development secret")
+		}
+		repo = store.NewSeeded(cfg.DummyPassword)
+		logger.Warn("DATABASE_URL is not set, using in-memory dummy data")
+	}
+
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           httpapi.New(store.NewSeeded(), cfg, logger),
+		Handler:           httpapi.New(repo, cfg, logger),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -35,9 +69,9 @@ func main() {
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := server.Shutdown(ctx); err != nil {
+	if err := server.Shutdown(shutdownCtx); err != nil {
 		logger.Error("api shutdown failed", "error", err)
 		os.Exit(1)
 	}

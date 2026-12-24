@@ -1,0 +1,41 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/efzynx/MyPOS/backend/internal/domain"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type Repository interface {
+	UserByEmail(ctx context.Context, email string) (domain.AuthUser, error)
+	UserByID(ctx context.Context, id string) (domain.AuthUser, error)
+	Membership(ctx context.Context, websiteID, userID string) (domain.Membership, error)
+	WebsitesForUser(ctx context.Context, userID string) ([]domain.Website, error)
+	Brand(ctx context.Context, websiteID string) (domain.Brand, error)
+
+	CreateSession(ctx context.Context, userID, refreshTokenHash, userAgent string, expiresAt time.Time) (domain.Session, error)
+	SessionByID(ctx context.Context, id string) (domain.Session, error)
+	SessionByRefreshHash(ctx context.Context, hash string) (domain.Session, error)
+	SessionByPreviousRefreshHash(ctx context.Context, hash string) (domain.Session, error)
+	RotateSession(ctx context.Context, sessionID, newRefreshTokenHash string, expiresAt time.Time) (domain.Session, error)
+	RevokeSession(ctx context.Context, sessionID, userID string) error
+	RevokeSessionByRefreshHash(ctx context.Context, hash string) error
+	SessionsForUser(ctx context.Context, userID string) ([]domain.Session, error)
+
+	Categories(ctx context.Context, websiteID string, limit, offset int) ([]domain.Category, int, error)
+	AddCategory(ctx context.Context, websiteID, name string) (domain.Category, error)
+	Units(ctx context.Context, websiteID string, limit, offset int) ([]domain.Unit, int, error)
+	AddUnit(ctx context.Context, websiteID, name, symbol string) (domain.Unit, error)
+	Suppliers(ctx context.Context, websiteID string, limit, offset int) ([]domain.Supplier, int, error)
+	AddSupplier(ctx context.Context, websiteID, name, phone, email string) (domain.Supplier, error)
+	Products(ctx context.Context, websiteID string, limit, offset int) ([]domain.Product, int, error)
+	AddProduct(ctx context.Context, product domain.Product) (domain.Product, error)
+	RawMaterials(ctx context.Context, websiteID string, limit, offset int) ([]domain.RawMaterial, int, error)
+	AddRawMaterial(ctx context.Context, material domain.RawMaterial) (domain.RawMaterial, error)
+
+	Audit(ctx context.Context, websiteID, userID, action, entityType, entityID string) error
+}

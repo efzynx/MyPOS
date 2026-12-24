@@ -8,37 +8,53 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/efzynx/MyPOS/backend/internal/config"
 	"github.com/efzynx/MyPOS/backend/internal/domain"
-	"github.com/efzynx/MyPOS/backend/internal/store"
+	"github.com/efzynx/MyPOS/backend/internal/repository"
+	"golang.org/x/crypto/bcrypt"
 )
 
 type contextKey string
 
 const (
 	userKey      contextKey = "user"
+	sessionKey   contextKey = "session"
 	requestIDKey contextKey = "request_id"
 )
 
 type API struct {
-	store  *store.Store
+	repo   repository.Repository
 	cfg    config.Config
 	logger *slog.Logger
+	logins *loginLimiter
 }
 
-func New(st *store.Store, cfg config.Config, logger *slog.Logger) http.Handler {
-	api := &API{store: st, cfg: cfg, logger: logger}
+func New(repo repository.Repository, cfg config.Config, logger *slog.Logger) http.Handler {
+	if cfg.AccessTokenTTL <= 0 {
+		cfg.AccessTokenTTL = 15 * time.Minute
+	}
+	if cfg.RefreshTokenTTL <= 0 {
+		cfg.RefreshTokenTTL = 30 * 24 * time.Hour
+	}
+	api := &API{repo: repo, cfg: cfg, logger: logger, logins: newLoginLimiter()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", api.health)
 	mux.HandleFunc("GET /api/v1/health", api.health)
 	mux.HandleFunc("GET /api/v1/brand-presets", api.brandPresets)
 	mux.HandleFunc("POST /api/v1/auth/login", api.login)
+	mux.HandleFunc("POST /api/v1/auth/refresh", api.refresh)
+	mux.Handle("POST /api/v1/auth/logout", api.auth(http.HandlerFunc(api.logout)))
+	mux.Handle("GET /api/v1/auth/sessions", api.auth(http.HandlerFunc(api.sessions)))
+	mux.Handle("DELETE /api/v1/auth/sessions/{session_id}", api.auth(http.HandlerFunc(api.revokeSession)))
 	mux.Handle("GET /api/v1/me", api.auth(http.HandlerFunc(api.me)))
 	mux.Handle("GET /api/v1/websites", api.auth(http.HandlerFunc(api.websites)))
 	mux.Handle("GET /api/v1/websites/{website_id}/brand", api.auth(http.HandlerFunc(api.brand)))
@@ -76,105 +92,323 @@ func (a *API) brandPresets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": domain.BrandPresets()})
 }
 
-type loginRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+type loginLimiter struct {
+	mu       sync.Mutex
+	failures map[string][]time.Time
 }
 
-func (a *API) login(w http.ResponseWriter, r *http.Request) {
-	if a.cfg.TokenSecret == "" || a.cfg.DummyPassword == "" {
-		a.writeError(w, r, http.StatusServiceUnavailable, "auth_not_configured", "Authentication is not configured")
-		return
-	}
-	var req loginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		a.writeError(w, r, http.StatusBadRequest, "invalid_json", "Request body must be valid JSON")
-		return
-	}
-	user, ok := a.store.UserByEmail(strings.TrimSpace(strings.ToLower(req.Email)))
-	if !ok || !hmac.Equal([]byte(req.Password), []byte(a.cfg.DummyPassword)) {
-		a.writeError(w, r, http.StatusUnauthorized, "invalid_credentials", "Email or password is incorrect")
-		return
-	}
-	token, expiresAt := a.issueToken(user.ID)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"access_token": token,
-		"token_type":   "Bearer",
-		"expires_at":   expiresAt.Format(time.RFC3339),
-		"user":         user,
-		"websites":     a.store.WebsitesForUser(user.ID),
-	})
+func newLoginLimiter() *loginLimiter {
+	return &loginLimiter{failures: map[string][]time.Time{}}
 }
 
-func (a *API) issueToken(userID string) (string, time.Time) {
-	expiresAt := time.Now().UTC().Add(12 * time.Hour)
-	payload := userID + "." + strconv.FormatInt(expiresAt.Unix(), 10)
+func (l *loginLimiter) blocked(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.prune(key, now)
+	return len(l.failures[key]) >= 10
+}
+
+func (l *loginLimiter) fail(key string, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.prune(key, now)
+	l.failures[key] = append(l.failures[key], now)
+}
+
+func (l *loginLimiter) succeed(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.failures, key)
+}
+
+func (l *loginLimiter) prune(key string, now time.Time) {
+	cutoff := now.Add(-15 * time.Minute)
+	kept := l.failures[key][:0]
+	for _, at := range l.failures[key] {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	l.failures[key] = kept
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func hashRefreshToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func newRefreshToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+func (a *API) issueAccessToken(userID, sessionID string) (string, time.Time) {
+	expiresAt := time.Now().UTC().Add(a.cfg.AccessTokenTTL)
+	payload := userID + "." + sessionID + "." + strconv.FormatInt(expiresAt.Unix(), 10)
 	mac := hmac.New(sha256.New, []byte(a.cfg.TokenSecret))
 	mac.Write([]byte(payload))
 	signature := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + signature, expiresAt
 }
 
-func (a *API) parseToken(token string) (string, bool) {
+func (a *API) parseAccessToken(token string) (userID, sessionID string, ok bool) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 2 || a.cfg.TokenSecret == "" {
-		return "", false
+		return "", "", false
 	}
 	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	mac := hmac.New(sha256.New, []byte(a.cfg.TokenSecret))
 	mac.Write(payloadBytes)
 	expected := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	if !hmac.Equal([]byte(parts[1]), []byte(expected)) {
-		return "", false
+		return "", "", false
 	}
 	fields := strings.Split(string(payloadBytes), ".")
-	if len(fields) != 2 {
-		return "", false
+	if len(fields) != 3 {
+		return "", "", false
 	}
-	expiresUnix, err := strconv.ParseInt(fields[1], 10, 64)
+	expiresUnix, err := strconv.ParseInt(fields[2], 10, 64)
 	if err != nil || time.Now().UTC().Unix() > expiresUnix {
-		return "", false
+		return "", "", false
 	}
-	return fields[0], true
+	return fields[0], fields[1], true
+}
+
+func (a *API) writeSession(w http.ResponseWriter, r *http.Request, user domain.AuthUser, session domain.Session, refreshToken string) {
+	websites, err := a.repo.WebsitesForUser(r.Context(), user.ID)
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	accessToken, accessExpiresAt := a.issueAccessToken(user.ID, session.ID)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"access_token":       accessToken,
+		"access_expires_at":  accessExpiresAt.Format(time.RFC3339),
+		"refresh_token":      refreshToken,
+		"refresh_expires_at": session.ExpiresAt.Format(time.RFC3339),
+		"token_type":         "Bearer",
+		"expires_at":         accessExpiresAt.Format(time.RFC3339),
+		"session_id":         session.ID,
+		"user":               user.User,
+		"websites":           websites,
+	})
+}
+
+type loginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+func (a *API) login(w http.ResponseWriter, r *http.Request) {
+	if a.cfg.TokenSecret == "" {
+		a.writeError(w, r, http.StatusServiceUnavailable, "auth_not_configured", "Authentication is not configured")
+		return
+	}
+	req, ok := decode[loginRequest](a, w, r)
+	if !ok {
+		return
+	}
+	email := strings.TrimSpace(strings.ToLower(req.Email))
+	limitKey := email + "|" + clientIP(r)
+	now := time.Now().UTC()
+	if a.logins.blocked(limitKey, now) {
+		a.writeError(w, r, http.StatusTooManyRequests, "too_many_login_attempts", "Too many login attempts. Try again later")
+		return
+	}
+	user, err := a.repo.UserByEmail(r.Context(), email)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	// Compare against a fixed dummy hash for unknown users so the response
+	// time does not reveal whether the email exists.
+	passwordHash := "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
+	if err == nil && user.PasswordHash != "" {
+		passwordHash = user.PasswordHash
+	}
+	passwordOK := bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(req.Password)) == nil
+	if err != nil || !user.Active || user.PasswordHash == "" || !passwordOK {
+		a.logins.fail(limitKey, now)
+		a.writeError(w, r, http.StatusUnauthorized, "invalid_credentials", "Email or password is incorrect")
+		return
+	}
+	a.logins.succeed(limitKey)
+	refreshToken, err := newRefreshToken()
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	session, err := a.repo.CreateSession(r.Context(), user.ID, hashRefreshToken(refreshToken), r.UserAgent(), now.Add(a.cfg.RefreshTokenTTL))
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	_ = a.repo.Audit(r.Context(), "", user.ID, "auth.login", "auth_session", session.ID)
+	a.writeSession(w, r, user, session, refreshToken)
+}
+
+type refreshRequest struct {
+	RefreshToken string `json:"refresh_token"`
+}
+
+func (a *API) refresh(w http.ResponseWriter, r *http.Request) {
+	if a.cfg.TokenSecret == "" {
+		a.writeError(w, r, http.StatusServiceUnavailable, "auth_not_configured", "Authentication is not configured")
+		return
+	}
+	req, ok := decode[refreshRequest](a, w, r)
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(req.RefreshToken) == "" {
+		a.writeError(w, r, http.StatusUnauthorized, "invalid_refresh_token", "Refresh token is invalid")
+		return
+	}
+	hash := hashRefreshToken(req.RefreshToken)
+	session, err := a.repo.SessionByRefreshHash(r.Context(), hash)
+	if errors.Is(err, repository.ErrNotFound) {
+		// A rotated token being presented again means it may have been
+		// copied. Revoke the whole session instead of only rejecting it.
+		if previous, previousErr := a.repo.SessionByPreviousRefreshHash(r.Context(), hash); previousErr == nil {
+			_ = a.repo.RevokeSession(r.Context(), previous.ID, previous.UserID)
+			_ = a.repo.Audit(r.Context(), "", previous.UserID, "auth.refresh_reuse_revoked", "auth_session", previous.ID)
+		}
+		a.writeError(w, r, http.StatusUnauthorized, "invalid_refresh_token", "Refresh token is invalid")
+		return
+	}
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	now := time.Now().UTC()
+	if !session.ActiveAt(now) {
+		a.writeError(w, r, http.StatusUnauthorized, "invalid_refresh_token", "Refresh token is invalid")
+		return
+	}
+	user, err := a.repo.UserByID(r.Context(), session.UserID)
+	if err != nil || !user.Active {
+		a.writeError(w, r, http.StatusUnauthorized, "invalid_refresh_token", "Refresh token is invalid")
+		return
+	}
+	refreshToken, err := newRefreshToken()
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	rotated, err := a.repo.RotateSession(r.Context(), session.ID, hashRefreshToken(refreshToken), now.Add(a.cfg.RefreshTokenTTL))
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	a.writeSession(w, r, user, rotated, refreshToken)
 }
 
 func (a *API) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		header := r.Header.Get("Authorization")
-		token, found := strings.CutPrefix(header, "Bearer ")
+		token, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !found {
 			a.writeError(w, r, http.StatusUnauthorized, "unauthenticated", "Authentication is required")
 			return
 		}
-		userID, ok := a.parseToken(token)
+		userID, sessionID, ok := a.parseAccessToken(token)
 		if !ok {
 			a.writeError(w, r, http.StatusUnauthorized, "unauthenticated", "Authentication is required")
 			return
 		}
-		user, ok := a.store.UserByID(userID)
-		if !ok {
+		session, err := a.repo.SessionByID(r.Context(), sessionID)
+		if err != nil || session.UserID != userID || !session.ActiveAt(time.Now().UTC()) {
 			a.writeError(w, r, http.StatusUnauthorized, "unauthenticated", "Authentication is required")
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, user)))
+		user, err := a.repo.UserByID(r.Context(), userID)
+		if err != nil || !user.Active {
+			a.writeError(w, r, http.StatusUnauthorized, "unauthenticated", "Authentication is required")
+			return
+		}
+		ctx := context.WithValue(r.Context(), userKey, user)
+		ctx = context.WithValue(ctx, sessionKey, session)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-func currentUser(r *http.Request) domain.User {
-	user, _ := r.Context().Value(userKey).(domain.User)
+func currentUser(r *http.Request) domain.AuthUser {
+	user, _ := r.Context().Value(userKey).(domain.AuthUser)
 	return user
+}
+
+func currentSession(r *http.Request) domain.Session {
+	session, _ := r.Context().Value(sessionKey).(domain.Session)
+	return session
+}
+
+func (a *API) logout(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	session := currentSession(r)
+	if err := a.repo.RevokeSession(r.Context(), session.ID, user.ID); err != nil && !errors.Is(err, repository.ErrNotFound) {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	_ = a.repo.Audit(r.Context(), "", user.ID, "auth.logout", "auth_session", session.ID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) sessions(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	current := currentSession(r)
+	sessions, err := a.repo.SessionsForUser(r.Context(), user.ID)
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	data := make([]map[string]any, 0, len(sessions))
+	for _, session := range sessions {
+		data = append(data, map[string]any{
+			"id": session.ID, "user_agent": session.UserAgent,
+			"created_at": session.CreatedAt.Format(time.RFC3339),
+			"expires_at": session.ExpiresAt.Format(time.RFC3339),
+			"current":    session.ID == current.ID,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": data})
+}
+
+func (a *API) revokeSession(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	if err := a.repo.RevokeSession(r.Context(), r.PathValue("session_id"), user.ID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			a.writeError(w, r, http.StatusNotFound, "session_not_found", "Session was not found")
+			return
+		}
+		a.writeInternalError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // requireMembership is the tenant gate. A website the user does not belong
 // to is reported as not found so its existence is not leaked.
 func (a *API) requireMembership(w http.ResponseWriter, r *http.Request) (domain.Membership, bool) {
-	websiteID := r.PathValue("website_id")
-	membership, ok := a.store.Membership(websiteID, currentUser(r).ID)
-	if !ok {
+	membership, err := a.repo.Membership(r.Context(), r.PathValue("website_id"), currentUser(r).ID)
+	if errors.Is(err, repository.ErrNotFound) {
 		a.writeError(w, r, http.StatusNotFound, "website_not_found", "Website was not found")
+		return domain.Membership{}, false
+	}
+	if err != nil {
+		a.writeInternalError(w, r, err)
 		return domain.Membership{}, false
 	}
 	return membership, true
@@ -194,52 +428,57 @@ func (a *API) requireMasterDataManager(w http.ResponseWriter, r *http.Request) (
 
 func (a *API) me(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
-	writeJSON(w, http.StatusOK, map[string]any{"user": user, "websites": a.store.WebsitesForUser(user.ID)})
+	websites, err := a.repo.WebsitesForUser(r.Context(), user.ID)
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": user.User, "websites": websites})
 }
 
 func (a *API) websites(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"data": a.store.WebsitesForUser(currentUser(r).ID)})
+	websites, err := a.repo.WebsitesForUser(r.Context(), currentUser(r).ID)
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": websites})
 }
 
 func (a *API) brand(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireMembership(w, r); !ok {
 		return
 	}
-	brand, ok := a.store.Brand(r.PathValue("website_id"))
-	if !ok {
+	brand, err := a.repo.Brand(r.Context(), r.PathValue("website_id"))
+	if errors.Is(err, repository.ErrNotFound) {
 		a.writeError(w, r, http.StatusNotFound, "brand_not_found", "Brand was not found")
+		return
+	}
+	if err != nil {
+		a.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, brand)
 }
 
-func paginate[T any](r *http.Request, items []T) ([]T, int, int) {
-	limit := 50
-	offset := 0
+func pagination(r *http.Request) (limit, offset int) {
+	limit = 50
 	if value, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && value > 0 && value <= 200 {
 		limit = value
 	}
 	if value, err := strconv.Atoi(r.URL.Query().Get("offset")); err == nil && value >= 0 {
 		offset = value
 	}
-	if offset > len(items) {
-		return []T{}, limit, offset
-	}
-	end := offset + limit
-	if end > len(items) {
-		end = len(items)
-	}
-	return items[offset:end], limit, offset
+	return limit, offset
 }
 
-func writeList[T any](w http.ResponseWriter, r *http.Request, items []T) {
+func writeList[T any](w http.ResponseWriter, items []T, total, limit, offset int) {
 	if items == nil {
 		items = []T{}
 	}
-	page, limit, offset := paginate(r, items)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"data":       page,
-		"pagination": map[string]any{"limit": limit, "offset": offset, "total": len(items)},
+		"data":       items,
+		"pagination": map[string]any{"limit": limit, "offset": offset, "total": total},
 	})
 }
 
@@ -256,7 +495,13 @@ func (a *API) listCategories(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireMembership(w, r); !ok {
 		return
 	}
-	writeList(w, r, a.store.Categories(r.PathValue("website_id")))
+	limit, offset := pagination(r)
+	items, total, err := a.repo.Categories(r.Context(), r.PathValue("website_id"), limit, offset)
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	writeList(w, items, total, limit, offset)
 }
 
 func (a *API) createCategory(w http.ResponseWriter, r *http.Request) {
@@ -274,14 +519,26 @@ func (a *API) createCategory(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", "Name is required")
 		return
 	}
-	writeJSON(w, http.StatusCreated, a.store.AddCategory(membership.WebsiteID, strings.TrimSpace(req.Name)))
+	created, err := a.repo.AddCategory(r.Context(), membership.WebsiteID, strings.TrimSpace(req.Name))
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	_ = a.repo.Audit(r.Context(), membership.WebsiteID, currentUser(r).ID, "category.create", "category", created.ID)
+	writeJSON(w, http.StatusCreated, created)
 }
 
 func (a *API) listUnits(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireMembership(w, r); !ok {
 		return
 	}
-	writeList(w, r, a.store.Units(r.PathValue("website_id")))
+	limit, offset := pagination(r)
+	items, total, err := a.repo.Units(r.Context(), r.PathValue("website_id"), limit, offset)
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	writeList(w, items, total, limit, offset)
 }
 
 func (a *API) createUnit(w http.ResponseWriter, r *http.Request) {
@@ -300,14 +557,25 @@ func (a *API) createUnit(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", "Name and symbol are required")
 		return
 	}
-	writeJSON(w, http.StatusCreated, a.store.AddUnit(membership.WebsiteID, strings.TrimSpace(req.Name), strings.TrimSpace(req.Symbol)))
+	created, err := a.repo.AddUnit(r.Context(), membership.WebsiteID, strings.TrimSpace(req.Name), strings.TrimSpace(req.Symbol))
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
 }
 
 func (a *API) listSuppliers(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireMembership(w, r); !ok {
 		return
 	}
-	writeList(w, r, a.store.Suppliers(r.PathValue("website_id")))
+	limit, offset := pagination(r)
+	items, total, err := a.repo.Suppliers(r.Context(), r.PathValue("website_id"), limit, offset)
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	writeList(w, items, total, limit, offset)
 }
 
 func (a *API) createSupplier(w http.ResponseWriter, r *http.Request) {
@@ -327,14 +595,25 @@ func (a *API) createSupplier(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", "Name is required")
 		return
 	}
-	writeJSON(w, http.StatusCreated, a.store.AddSupplier(membership.WebsiteID, strings.TrimSpace(req.Name), req.Phone, req.Email))
+	created, err := a.repo.AddSupplier(r.Context(), membership.WebsiteID, strings.TrimSpace(req.Name), req.Phone, req.Email)
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
 }
 
 func (a *API) listProducts(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireMembership(w, r); !ok {
 		return
 	}
-	writeList(w, r, a.store.Products(r.PathValue("website_id")))
+	limit, offset := pagination(r)
+	items, total, err := a.repo.Products(r.Context(), r.PathValue("website_id"), limit, offset)
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	writeList(w, items, total, limit, offset)
 }
 
 func (a *API) createProduct(w http.ResponseWriter, r *http.Request) {
@@ -358,7 +637,13 @@ func (a *API) createProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.WebsiteID = membership.WebsiteID
-	writeJSON(w, http.StatusCreated, a.store.AddProduct(req))
+	created, err := a.repo.AddProduct(r.Context(), req)
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	_ = a.repo.Audit(r.Context(), membership.WebsiteID, currentUser(r).ID, "product.create", "product", created.ID)
+	writeJSON(w, http.StatusCreated, created)
 }
 
 func (a *API) listRawMaterials(w http.ResponseWriter, r *http.Request) {
@@ -370,7 +655,13 @@ func (a *API) listRawMaterials(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusForbidden, "forbidden", "This role cannot view raw materials")
 		return
 	}
-	writeList(w, r, a.store.RawMaterials(r.PathValue("website_id")))
+	limit, offset := pagination(r)
+	items, total, err := a.repo.RawMaterials(r.Context(), r.PathValue("website_id"), limit, offset)
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	writeList(w, items, total, limit, offset)
 }
 
 func (a *API) createRawMaterial(w http.ResponseWriter, r *http.Request) {
@@ -387,13 +678,25 @@ func (a *API) createRawMaterial(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.WebsiteID = membership.WebsiteID
-	writeJSON(w, http.StatusCreated, a.store.AddRawMaterial(req))
+	created, err := a.repo.AddRawMaterial(r.Context(), req)
+	if err != nil {
+		a.writeInternalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+func (a *API) writeInternalError(w http.ResponseWriter, r *http.Request, err error) {
+	if a.logger != nil {
+		a.logger.Error("request failed", "error", err, "path", r.URL.Path)
+	}
+	a.writeError(w, r, http.StatusInternalServerError, "internal_error", "Internal server error")
 }
 
 func (a *API) writeError(w http.ResponseWriter, r *http.Request, status int, code, message string) {

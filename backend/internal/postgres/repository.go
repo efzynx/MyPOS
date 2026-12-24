@@ -1,0 +1,484 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/efzynx/MyPOS/backend/internal/db"
+	"github.com/efzynx/MyPOS/backend/internal/domain"
+	"github.com/efzynx/MyPOS/backend/internal/repository"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type Repository struct {
+	pool    *pgxpool.Pool
+	queries *db.Queries
+}
+
+func New(ctx context.Context, databaseURL string) (*Repository, error) {
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		return nil, err
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return &Repository{pool: pool, queries: db.New(pool)}, nil
+}
+
+func (r *Repository) Close() {
+	r.pool.Close()
+}
+
+func (r *Repository) Queries() *db.Queries {
+	return r.queries
+}
+
+func parseUUID(value string) (pgtype.UUID, error) {
+	var id pgtype.UUID
+	if err := id.Scan(value); err != nil {
+		return pgtype.UUID{}, repository.ErrNotFound
+	}
+	return id, nil
+}
+
+func optionalUUID(value string) (pgtype.UUID, error) {
+	if value == "" {
+		return pgtype.UUID{}, nil
+	}
+	return parseUUID(value)
+}
+
+func uuidString(id pgtype.UUID) string {
+	if !id.Valid {
+		return ""
+	}
+	return id.String()
+}
+
+func mapErr(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return repository.ErrNotFound
+	}
+	return err
+}
+
+func authUser(user db.User) domain.AuthUser {
+	return domain.AuthUser{
+		User:         domain.User{ID: uuidString(user.ID), Name: user.Name, Email: user.Email},
+		PasswordHash: user.PasswordHash,
+		Active:       user.Active,
+	}
+}
+
+func session(value db.AuthSession) domain.Session {
+	out := domain.Session{
+		ID:               uuidString(value.ID),
+		UserID:           uuidString(value.UserID),
+		RefreshTokenHash: value.RefreshTokenHash,
+		UserAgent:        value.UserAgent,
+		ExpiresAt:        value.ExpiresAt.Time,
+		CreatedAt:        value.CreatedAt.Time,
+	}
+	if value.PreviousRefreshTokenHash.Valid {
+		out.PreviousRefreshTokenHash = value.PreviousRefreshTokenHash.String
+	}
+	if value.RevokedAt.Valid {
+		revokedAt := value.RevokedAt.Time
+		out.RevokedAt = &revokedAt
+	}
+	return out
+}
+
+func (r *Repository) UserByEmail(ctx context.Context, email string) (domain.AuthUser, error) {
+	user, err := r.queries.GetUserByEmail(ctx, email)
+	if err != nil {
+		return domain.AuthUser{}, mapErr(err)
+	}
+	return authUser(user), nil
+}
+
+func (r *Repository) UserByID(ctx context.Context, id string) (domain.AuthUser, error) {
+	userID, err := parseUUID(id)
+	if err != nil {
+		return domain.AuthUser{}, err
+	}
+	user, err := r.queries.GetUserByID(ctx, userID)
+	if err != nil {
+		return domain.AuthUser{}, mapErr(err)
+	}
+	return authUser(user), nil
+}
+
+func (r *Repository) Membership(ctx context.Context, websiteID, userID string) (domain.Membership, error) {
+	websiteUUID, err := parseUUID(websiteID)
+	if err != nil {
+		return domain.Membership{}, err
+	}
+	userUUID, err := parseUUID(userID)
+	if err != nil {
+		return domain.Membership{}, err
+	}
+	membership, err := r.queries.GetMembership(ctx, db.GetMembershipParams{WebsiteID: websiteUUID, UserID: userUUID})
+	if err != nil {
+		return domain.Membership{}, mapErr(err)
+	}
+	return domain.Membership{
+		WebsiteID: uuidString(membership.WebsiteID),
+		UserID:    uuidString(membership.UserID),
+		Role:      domain.Role(membership.Role),
+	}, nil
+}
+
+func (r *Repository) WebsitesForUser(ctx context.Context, userID string) ([]domain.Website, error) {
+	userUUID, err := parseUUID(userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.queries.ListWebsitesForUser(ctx, userUUID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Website, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, domain.Website{
+			ID: uuidString(row.ID), Name: row.Name, Slug: row.Slug,
+			Currency: row.Currency, Timezone: row.Timezone, Locale: row.Locale,
+		})
+	}
+	return out, nil
+}
+
+func (r *Repository) Brand(ctx context.Context, websiteID string) (domain.Brand, error) {
+	websiteUUID, err := parseUUID(websiteID)
+	if err != nil {
+		return domain.Brand{}, err
+	}
+	brand, err := r.queries.GetBrandConfig(ctx, websiteUUID)
+	if err != nil {
+		return domain.Brand{}, mapErr(err)
+	}
+	return domain.Brand{
+		WebsiteID: uuidString(brand.WebsiteID), Name: brand.Name, Initials: brand.Initials,
+		Tagline: brand.Tagline, AccentColor: brand.AccentColor, Address: brand.Address,
+		Phone: brand.Phone, Email: brand.Email, ReceiptHeader: brand.ReceiptHeader,
+		ReceiptFooter: brand.ReceiptFooter,
+	}, nil
+}
+
+func (r *Repository) CreateSession(ctx context.Context, userID, refreshTokenHash, userAgent string, expiresAt time.Time) (domain.Session, error) {
+	userUUID, err := parseUUID(userID)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	created, err := r.queries.CreateAuthSession(ctx, db.CreateAuthSessionParams{
+		UserID: userUUID, RefreshTokenHash: refreshTokenHash, UserAgent: userAgent,
+		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
+	})
+	if err != nil {
+		return domain.Session{}, err
+	}
+	return session(created), nil
+}
+
+func (r *Repository) SessionByID(ctx context.Context, id string) (domain.Session, error) {
+	sessionID, err := parseUUID(id)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	found, err := r.queries.GetAuthSessionByID(ctx, sessionID)
+	if err != nil {
+		return domain.Session{}, mapErr(err)
+	}
+	return session(found), nil
+}
+
+func (r *Repository) SessionByRefreshHash(ctx context.Context, hash string) (domain.Session, error) {
+	found, err := r.queries.GetAuthSessionByRefreshHash(ctx, hash)
+	if err != nil {
+		return domain.Session{}, mapErr(err)
+	}
+	return session(found), nil
+}
+
+func (r *Repository) SessionByPreviousRefreshHash(ctx context.Context, hash string) (domain.Session, error) {
+	found, err := r.queries.GetAuthSessionByPreviousRefreshHash(ctx, pgtype.Text{String: hash, Valid: hash != ""})
+	if err != nil {
+		return domain.Session{}, mapErr(err)
+	}
+	return session(found), nil
+}
+
+func (r *Repository) RotateSession(ctx context.Context, sessionID, newRefreshTokenHash string, expiresAt time.Time) (domain.Session, error) {
+	id, err := parseUUID(sessionID)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	rotated, err := r.queries.RotateAuthSession(ctx, db.RotateAuthSessionParams{
+		ID: id, RefreshTokenHash: newRefreshTokenHash,
+		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
+	})
+	if err != nil {
+		return domain.Session{}, mapErr(err)
+	}
+	return session(rotated), nil
+}
+
+func (r *Repository) RevokeSession(ctx context.Context, sessionID, userID string) error {
+	id, err := parseUUID(sessionID)
+	if err != nil {
+		return err
+	}
+	userUUID, err := parseUUID(userID)
+	if err != nil {
+		return err
+	}
+	rows, err := r.queries.RevokeAuthSession(ctx, db.RevokeAuthSessionParams{ID: id, UserID: userUUID})
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		if _, err := r.SessionByID(ctx, sessionID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Repository) RevokeSessionByRefreshHash(ctx context.Context, hash string) error {
+	rows, err := r.queries.RevokeAuthSessionByRefreshHash(ctx, hash)
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		if _, err := r.SessionByRefreshHash(ctx, hash); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Repository) SessionsForUser(ctx context.Context, userID string) ([]domain.Session, error) {
+	userUUID, err := parseUUID(userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.queries.ListAuthSessionsForUser(ctx, userUUID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.Session, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, session(row))
+	}
+	return out, nil
+}
+
+func (r *Repository) Categories(ctx context.Context, websiteID string, limit, offset int) ([]domain.Category, int, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.queries.ListCategories(ctx, db.ListCategoriesParams{WebsiteID: id, Limit: int32(limit), Offset: int32(offset)})
+	if err != nil {
+		return nil, 0, err
+	}
+	total, err := r.queries.CountCategories(ctx, id)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]domain.Category, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, domain.Category{ID: uuidString(row.ID), WebsiteID: uuidString(row.WebsiteID), Name: row.Name})
+	}
+	return out, int(total), nil
+}
+
+func (r *Repository) AddCategory(ctx context.Context, websiteID, name string) (domain.Category, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return domain.Category{}, err
+	}
+	row, err := r.queries.CreateCategory(ctx, db.CreateCategoryParams{WebsiteID: id, Name: name})
+	if err != nil {
+		return domain.Category{}, err
+	}
+	return domain.Category{ID: uuidString(row.ID), WebsiteID: uuidString(row.WebsiteID), Name: row.Name}, nil
+}
+
+func (r *Repository) Units(ctx context.Context, websiteID string, limit, offset int) ([]domain.Unit, int, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.queries.ListUnits(ctx, db.ListUnitsParams{WebsiteID: id, Limit: int32(limit), Offset: int32(offset)})
+	if err != nil {
+		return nil, 0, err
+	}
+	total, err := r.queries.CountUnits(ctx, id)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]domain.Unit, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, domain.Unit{ID: uuidString(row.ID), WebsiteID: uuidString(row.WebsiteID), Name: row.Name, Symbol: row.Symbol})
+	}
+	return out, int(total), nil
+}
+
+func (r *Repository) AddUnit(ctx context.Context, websiteID, name, symbol string) (domain.Unit, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return domain.Unit{}, err
+	}
+	row, err := r.queries.CreateUnit(ctx, db.CreateUnitParams{WebsiteID: id, Name: name, Symbol: symbol})
+	if err != nil {
+		return domain.Unit{}, err
+	}
+	return domain.Unit{ID: uuidString(row.ID), WebsiteID: uuidString(row.WebsiteID), Name: row.Name, Symbol: row.Symbol}, nil
+}
+
+func (r *Repository) Suppliers(ctx context.Context, websiteID string, limit, offset int) ([]domain.Supplier, int, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.queries.ListSuppliers(ctx, db.ListSuppliersParams{WebsiteID: id, Limit: int32(limit), Offset: int32(offset)})
+	if err != nil {
+		return nil, 0, err
+	}
+	total, err := r.queries.CountSuppliers(ctx, id)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]domain.Supplier, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, domain.Supplier{ID: uuidString(row.ID), WebsiteID: uuidString(row.WebsiteID), Name: row.Name, Phone: row.Phone, Email: row.Email})
+	}
+	return out, int(total), nil
+}
+
+func (r *Repository) AddSupplier(ctx context.Context, websiteID, name, phone, email string) (domain.Supplier, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return domain.Supplier{}, err
+	}
+	row, err := r.queries.CreateSupplier(ctx, db.CreateSupplierParams{WebsiteID: id, Name: name, Phone: phone, Email: email})
+	if err != nil {
+		return domain.Supplier{}, err
+	}
+	return domain.Supplier{ID: uuidString(row.ID), WebsiteID: uuidString(row.WebsiteID), Name: row.Name, Phone: row.Phone, Email: row.Email}, nil
+}
+
+func product(row db.Product) domain.Product {
+	return domain.Product{
+		ID: uuidString(row.ID), WebsiteID: uuidString(row.WebsiteID),
+		CategoryID: uuidString(row.CategoryID), UnitID: uuidString(row.UnitID),
+		SKU: row.Sku, Name: row.Name, Kind: row.Kind,
+		PriceMinor: row.PriceMinor, CostMinor: row.CostMinor,
+		TrackStock: row.TrackStock, Active: row.Active,
+	}
+}
+
+func (r *Repository) Products(ctx context.Context, websiteID string, limit, offset int) ([]domain.Product, int, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.queries.ListProducts(ctx, db.ListProductsParams{WebsiteID: id, Limit: int32(limit), Offset: int32(offset)})
+	if err != nil {
+		return nil, 0, err
+	}
+	total, err := r.queries.CountProducts(ctx, id)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]domain.Product, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, product(row))
+	}
+	return out, int(total), nil
+}
+
+func (r *Repository) AddProduct(ctx context.Context, value domain.Product) (domain.Product, error) {
+	websiteID, err := parseUUID(value.WebsiteID)
+	if err != nil {
+		return domain.Product{}, err
+	}
+	categoryID, err := optionalUUID(value.CategoryID)
+	if err != nil {
+		return domain.Product{}, err
+	}
+	unitID, err := optionalUUID(value.UnitID)
+	if err != nil {
+		return domain.Product{}, err
+	}
+	row, err := r.queries.CreateProduct(ctx, db.CreateProductParams{
+		WebsiteID: websiteID, CategoryID: categoryID, UnitID: unitID,
+		Sku: value.SKU, Name: value.Name, Kind: value.Kind,
+		PriceMinor: value.PriceMinor, CostMinor: value.CostMinor, TrackStock: value.TrackStock,
+	})
+	if err != nil {
+		return domain.Product{}, err
+	}
+	return product(row), nil
+}
+
+func rawMaterial(row db.RawMaterial) domain.RawMaterial {
+	return domain.RawMaterial{
+		ID: uuidString(row.ID), WebsiteID: uuidString(row.WebsiteID),
+		UnitID: uuidString(row.UnitID), SKU: row.Sku, Name: row.Name,
+		CostMinor: row.CostMinor, Active: row.Active,
+	}
+}
+
+func (r *Repository) RawMaterials(ctx context.Context, websiteID string, limit, offset int) ([]domain.RawMaterial, int, error) {
+	id, err := parseUUID(websiteID)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.queries.ListRawMaterials(ctx, db.ListRawMaterialsParams{WebsiteID: id, Limit: int32(limit), Offset: int32(offset)})
+	if err != nil {
+		return nil, 0, err
+	}
+	total, err := r.queries.CountRawMaterials(ctx, id)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]domain.RawMaterial, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, rawMaterial(row))
+	}
+	return out, int(total), nil
+}
+
+func (r *Repository) AddRawMaterial(ctx context.Context, value domain.RawMaterial) (domain.RawMaterial, error) {
+	websiteID, err := parseUUID(value.WebsiteID)
+	if err != nil {
+		return domain.RawMaterial{}, err
+	}
+	unitID, err := optionalUUID(value.UnitID)
+	if err != nil {
+		return domain.RawMaterial{}, err
+	}
+	row, err := r.queries.CreateRawMaterial(ctx, db.CreateRawMaterialParams{
+		WebsiteID: websiteID, UnitID: unitID, Sku: value.SKU, Name: value.Name, CostMinor: value.CostMinor,
+	})
+	if err != nil {
+		return domain.RawMaterial{}, err
+	}
+	return rawMaterial(row), nil
+}
+
+func (r *Repository) Audit(ctx context.Context, websiteID, userID, action, entityType, entityID string) error {
+	websiteUUID, _ := optionalUUID(websiteID)
+	userUUID, _ := optionalUUID(userID)
+	return r.queries.CreateAuditLog(ctx, db.CreateAuditLogParams{
+		WebsiteID: websiteUUID, UserID: userUUID, Action: action,
+		EntityType: entityType, EntityID: entityID, Detail: []byte("{}"),
+	})
+}

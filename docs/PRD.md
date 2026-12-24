@@ -605,3 +605,5 @@ Bagian berikut boleh kosong, dummy, atau TBD pada template dan diisi saat dipaka
 
 - Foundation scaffold started on the maintainer's approval. The web design follows the maintainer's local modular mockup, which stays outside the repository in the ignored local design folder.
 - Dummy template users, websites, brand presets, and master data are placeholders for client onboarding. They are not client data and do not settle raw-material, costing, return, payment, tax, hardware, or offline policy.
+
+- Login is now backed by stored password hashes and revocable sessions when PostgreSQL is configured. Dummy users still exist only as template seed data and must be replaced or removed for a client.

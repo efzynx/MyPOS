@@ -43,7 +43,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export function login(email: string, password: string) {
-  return request<{ access_token: string; websites: Website[] }>("/api/v1/auth/login", {
+  return request<{ access_token: string; refresh_token: string; session_id: string; websites: Website[] }>("/api/v1/auth/login", {
     method: "POST",
     body: JSON.stringify({ email, password }),
   });
