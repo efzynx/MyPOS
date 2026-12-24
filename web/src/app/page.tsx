@@ -206,6 +206,14 @@ export default function HomePage() {
   );
 
   const applySession = useCallback(async (session: Session, preferredWebsiteId?: string) => {
+    async function withRetry<T>(load: () => Promise<T>): Promise<T> {
+      try {
+        return await load();
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        return load();
+      }
+    }
     setWebsites(session.websites);
     setAccessToken(session.access_token);
     setStatus("");
@@ -247,9 +255,9 @@ export default function HomePage() {
         }),
       );
       setCounts(Object.fromEntries(entries));
-      try { setSummary(await getInventorySummary(currentWebsite.id, session.access_token)); } catch { setSummary(null); }
-      try { setStock((await listStock(currentWebsite.id, session.access_token)).data); } catch { setStock([]); }
-      try { setPurchases((await listPurchases(currentWebsite.id, session.access_token)).data); } catch { setPurchases([]); }
+      try { setSummary(await withRetry(() => getInventorySummary(currentWebsite.id, session.access_token))); } catch { setSummary(null); }
+      try { setStock((await withRetry(() => listStock(currentWebsite.id, session.access_token))).data); } catch { setStock([]); }
+      try { setPurchases((await withRetry(() => listPurchases(currentWebsite.id, session.access_token))).data); } catch { setPurchases([]); }
       try {
         const supplierResult = await listMasterData(currentWebsite.id, "suppliers", session.access_token);
         setSuppliers(supplierResult.data);
@@ -262,12 +270,12 @@ export default function HomePage() {
           ...rawResult.data.map((item) => ({ ...item, itemType: "raw_material" })),
         ]);
       } catch { setCatalog([]); }
-      try { setCatalogItems((await listCatalog(currentWebsite.id, session.access_token)).data); } catch { setCatalogItems([]); }
+      try { setCatalogItems((await withRetry(() => listCatalog(currentWebsite.id, session.access_token))).data); } catch { setCatalogItems([]); }
       try { setCurrentShift((await getCurrentShift(currentWebsite.id, session.access_token)).shift); } catch { setCurrentShift(null); }
       try { setSales((await listSales(currentWebsite.id, session.access_token)).data); } catch { setSales([]); }
       try {
-        setRecipes((await listRecipes(currentWebsite.id, session.access_token)).data);
-        setProductions((await listProductions(currentWebsite.id, session.access_token)).data);
+        setRecipes((await withRetry(() => listRecipes(currentWebsite.id, session.access_token))).data);
+        setProductions((await withRetry(() => listProductions(currentWebsite.id, session.access_token))).data);
         setOpnameSessions((await listOpname(currentWebsite.id, session.access_token)).data);
       } catch {
         setRecipes([]);
@@ -1746,7 +1754,7 @@ export default function HomePage() {
           ) : null}
 
           {view === "users" && website ? (
-            <div className="grid-2">
+            <div className="grid-wide">
               <section className="panel">
                   {usersForbidden ? <div className="empty"><strong>{t.ownerOnly}</strong></div> : null}
                 {!usersForbidden && users.length === 0 ? (
