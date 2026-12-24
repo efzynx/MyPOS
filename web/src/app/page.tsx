@@ -227,76 +227,81 @@ export default function HomePage() {
       localStorage.setItem("mypos-active-website", currentWebsite.id);
     }
     if (currentWebsite) {
-      try { setBrand(await getBrand(currentWebsite.id, session.access_token)); } catch { setBrand(null); }
-      try { setSettings(await getSettings(currentWebsite.id, session.access_token)); } catch { setSettings(null); }
-      try {
-        const methods = (await listPaymentMethods(currentWebsite.id, session.access_token)).data;
-        setPayments(methods);
-        const firstActive = methods.find((method) => method.active);
-        if (firstActive) {
-          setPosForm((form) => (form.paymentMethodId ? form : { ...form, paymentMethodId: firstActive.id }));
-        }
-      } catch { setPayments([]); }
-      try {
-        setUsers((await listWebsiteUsers(currentWebsite.id, session.access_token)).data);
-        setUsersForbidden(false);
-      } catch {
-        setUsers([]);
-        setUsersForbidden(true);
-      }
-      const entries = await Promise.all(
-        resources.map(async (resource) => {
+      const wid = currentWebsite.id;
+      const token = session.access_token;
+      // Load panels in parallel: sequential requests over a slow connection
+      // left later panels empty long after the shell appeared.
+      await Promise.all([
+        (async () => { try { setBrand(await withRetry(() => getBrand(wid, token))); } catch { setBrand(null); } })(),
+        (async () => { try { setSettings(await withRetry(() => getSettings(wid, token))); } catch { setSettings(null); } })(),
+        (async () => {
           try {
-            const result = await listMasterData(currentWebsite.id, resource, session.access_token);
-            return [resource, result.data.length] as const;
+            const methods = (await withRetry(() => listPaymentMethods(wid, token))).data;
+            setPayments(methods);
+            const firstActive = methods.find((method) => method.active);
+            if (firstActive) {
+              setPosForm((form) => (form.paymentMethodId ? form : { ...form, paymentMethodId: firstActive.id }));
+            }
+          } catch { setPayments([]); }
+        })(),
+        (async () => {
+          try {
+            setUsers((await withRetry(() => listWebsiteUsers(wid, token))).data);
+            setUsersForbidden(false);
           } catch {
-            return [resource, 0] as const;
+            setUsers([]);
+            setUsersForbidden(true);
           }
-        }),
-      );
-      setCounts(Object.fromEntries(entries));
-      try { setSummary(await withRetry(() => getInventorySummary(currentWebsite.id, session.access_token))); } catch { setSummary(null); }
-      try { setStock((await withRetry(() => listStock(currentWebsite.id, session.access_token))).data); } catch { setStock([]); }
-      try { setPurchases((await withRetry(() => listPurchases(currentWebsite.id, session.access_token))).data); } catch { setPurchases([]); }
-      try {
-        const supplierResult = await listMasterData(currentWebsite.id, "suppliers", session.access_token);
-        setSuppliers(supplierResult.data);
-      } catch { setSuppliers([]); }
-      try {
-        const productResult = await listMasterData(currentWebsite.id, "products", session.access_token).catch(() => ({ data: [] as Array<{ id: string; name: string }> }));
-        const rawResult = await listMasterData(currentWebsite.id, "raw-materials", session.access_token).catch(() => ({ data: [] as Array<{ id: string; name: string }> }));
-        setCatalog([
-          ...productResult.data.map((item) => ({ ...item, itemType: "product" })),
-          ...rawResult.data.map((item) => ({ ...item, itemType: "raw_material" })),
-        ]);
-      } catch { setCatalog([]); }
-      try { setCatalogItems((await withRetry(() => listCatalog(currentWebsite.id, session.access_token))).data); } catch { setCatalogItems([]); }
-      try { setCurrentShift((await getCurrentShift(currentWebsite.id, session.access_token)).shift); } catch { setCurrentShift(null); }
-      try { setSales((await listSales(currentWebsite.id, session.access_token)).data); } catch { setSales([]); }
-      try {
-        setRecipes((await withRetry(() => listRecipes(currentWebsite.id, session.access_token))).data);
-        setProductions((await withRetry(() => listProductions(currentWebsite.id, session.access_token))).data);
-        setOpnameSessions((await listOpname(currentWebsite.id, session.access_token)).data);
-      } catch {
-        setRecipes([]);
-        setProductions([]);
-        setOpnameSessions([]);
-      }
-      try {
-        setDashboard(await ownerDashboard(currentWebsite.id, "", "", session.access_token));
-        const balances = await listReceivables(currentWebsite.id, session.access_token);
-        setReceivables(balances.receivables);
-        setPayables(balances.payables);
-      } catch {
-        setDashboard(null);
-        setReceivables([]);
-        setPayables([]);
-      }
-      try {
-        setSyncInfo(await syncStatus(currentWebsite.id, session.access_token));
-      } catch {
-        setSyncInfo(null);
-      }
+        })(),
+        (async () => {
+          const entries = await Promise.all(
+            resources.map(async (resource) => {
+              try {
+                const result = await withRetry(() => listMasterData(wid, resource, token));
+                return [resource, result.data.length] as const;
+              } catch {
+                return [resource, 0] as const;
+              }
+            }),
+          );
+          setCounts(Object.fromEntries(entries));
+        })(),
+        (async () => { try { setSummary(await withRetry(() => getInventorySummary(wid, token))); } catch { setSummary(null); } })(),
+        (async () => { try { setStock((await withRetry(() => listStock(wid, token))).data); } catch { setStock([]); } })(),
+        (async () => { try { setPurchases((await withRetry(() => listPurchases(wid, token))).data); } catch { setPurchases([]); } })(),
+        (async () => {
+          try {
+            const supplierResult = await withRetry(() => listMasterData(wid, "suppliers", token));
+            setSuppliers(supplierResult.data);
+          } catch { setSuppliers([]); }
+        })(),
+        (async () => {
+          const productResult = await withRetry(() => listMasterData(wid, "products", token)).catch(() => ({ data: [] as Array<{ id: string; name: string }> }));
+          const rawResult = await withRetry(() => listMasterData(wid, "raw-materials", token)).catch(() => ({ data: [] as Array<{ id: string; name: string }> }));
+          setCatalog([
+            ...productResult.data.map((item) => ({ ...item, itemType: "product" })),
+            ...rawResult.data.map((item) => ({ ...item, itemType: "raw_material" })),
+          ]);
+        })(),
+        (async () => { try { setCatalogItems((await withRetry(() => listCatalog(wid, token))).data); } catch { setCatalogItems([]); } })(),
+        (async () => { try { setCurrentShift((await withRetry(() => getCurrentShift(wid, token))).shift); } catch { setCurrentShift(null); } })(),
+        (async () => { try { setSales((await withRetry(() => listSales(wid, token))).data); } catch { setSales([]); } })(),
+        (async () => { try { setRecipes((await withRetry(() => listRecipes(wid, token))).data); } catch { setRecipes([]); } })(),
+        (async () => { try { setProductions((await withRetry(() => listProductions(wid, token))).data); } catch { setProductions([]); } })(),
+        (async () => { try { setOpnameSessions((await withRetry(() => listOpname(wid, token))).data); } catch { setOpnameSessions([]); } })(),
+        (async () => { try { setDashboard(await withRetry(() => ownerDashboard(wid, "", "", token))); } catch { setDashboard(null); } })(),
+        (async () => {
+          try {
+            const balances = await withRetry(() => listReceivables(wid, token));
+            setReceivables(balances.receivables);
+            setPayables(balances.payables);
+          } catch {
+            setReceivables([]);
+            setPayables([]);
+          }
+        })(),
+        (async () => { try { setSyncInfo(await withRetry(() => syncStatus(wid, token))); } catch { setSyncInfo(null); } })(),
+      ]);
     }
     // Refresh shortly before the access token expires so the session
     // continues without asking for the password again.
