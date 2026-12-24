@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	migrations "github.com/efzynx/MyPOS/backend/db"
 	"github.com/efzynx/MyPOS/backend/internal/config"
@@ -281,5 +282,41 @@ func TestPostgresFoundationFlow(t *testing.T) {
 		if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/opname/"+session.ID+"/"+action, owner.AccessToken, ""); rec.Code != http.StatusOK {
 			t.Fatalf("opname %s status = %d, body = %s", action, rec.Code, rec.Body.String())
 		}
+	}
+	// Accounting and reports against PostgreSQL.
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/expenses", owner.AccessToken,
+		`{"category":"utilities","amount_minor":200000,"note":"electricity"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("expense status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/journals/manual", owner.AccessToken,
+		`{"memo":"owner capital","lines":[{"account_code":"1100","debit_minor":1000000},{"account_code":"3100","credit_minor":1000000}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("manual journal status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	chartRec := request(handler, http.MethodGet, "/api/v1/websites/"+websiteID+"/reports/chart-of-accounts", owner.AccessToken, "")
+	var chart struct {
+		Balanced bool `json:"balanced"`
+	}
+	if err := json.Unmarshal(chartRec.Body.Bytes(), &chart); err != nil {
+		t.Fatal(err)
+	}
+	if !chart.Balanced {
+		t.Fatal("trial balance is not balanced")
+	}
+	dashboardRec := request(handler, http.MethodGet, "/api/v1/websites/"+websiteID+"/reports/owner-dashboard", owner.AccessToken, "")
+	if dashboardRec.Code != http.StatusOK {
+		t.Fatalf("owner dashboard status = %d, body = %s", dashboardRec.Code, dashboardRec.Body.String())
+	}
+	period := time.Now().UTC().Format("2006-01")
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/periods/close", owner.AccessToken,
+		`{"period":"`+period+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("close period status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/expenses", owner.AccessToken,
+		`{"category":"other","amount_minor":1000}`); rec.Code != http.StatusConflict {
+		t.Fatalf("expense in closed period status = %d, want 409", rec.Code)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/periods/reopen", owner.AccessToken,
+		`{"period":"`+period+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("reopen period status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 }

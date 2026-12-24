@@ -46,6 +46,9 @@ type Store struct {
 	productions      map[string]domain.Production
 	wasteRecords     []domain.WasteRecord
 	opnameSessions   map[string]domain.OpnameSession
+	expenses         []domain.Expense
+	receivables      []domain.Receivable
+	periodCloses     []domain.PeriodClose
 	sequence         int
 }
 

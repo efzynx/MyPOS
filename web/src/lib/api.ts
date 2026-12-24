@@ -503,3 +503,76 @@ export function transitionOpname(websiteId: string, sessionId: string, action: s
     headers: authHeaders(accessToken),
   });
 }
+
+export type OwnerDashboard = {
+  sales: { transactions: number; net_revenue_minor: number; gross_profit_minor: number; average_basket_minor: number };
+  profit_loss: { revenue_minor: number; operating_expense_minor: number; net_profit_minor: number };
+  cash_balance_minor: number;
+  receivables_minor: number;
+  overdue_receivables: number;
+  payables_minor: number;
+  inventory_value_minor: number;
+  low_stock_count: number;
+  open_shifts: number;
+};
+
+export type Receivable = {
+  id: string;
+  customer_name: string;
+  amount_minor: number;
+  paid_minor: number;
+  remaining_minor: number;
+  due_date?: string;
+  status: string;
+};
+
+export type Payable = {
+  purchase_id: string;
+  number: string;
+  supplier_name: string;
+  remaining_minor: number;
+};
+
+function reportQuery(from: string, to: string) {
+  const params = new URLSearchParams();
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
+export function ownerDashboard(websiteId: string, from: string, to: string, accessToken: string) {
+  return request<OwnerDashboard>(`/api/v1/websites/${websiteId}/reports/owner-dashboard${reportQuery(from, to)}`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function salesReportCsvUrl(websiteId: string, from: string, to: string) {
+  return `${apiBaseUrl}/api/v1/websites/${websiteId}/reports/sales.csv${reportQuery(from, to)}`;
+}
+
+export function listReceivables(websiteId: string, accessToken: string) {
+  return request<{ receivables: Receivable[]; payables: Payable[] }>(`/api/v1/websites/${websiteId}/receivables`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function payReceivable(websiteId: string, receivableId: string, amountMinor: number, accessToken: string) {
+  return request<Receivable>(`/api/v1/websites/${websiteId}/receivables/${receivableId}/payments`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ amount_minor: amountMinor }),
+  });
+}
+
+export function recordExpense(
+  websiteId: string,
+  payload: { category: string; amount_minor: number; note: string },
+  accessToken: string,
+) {
+  return request<{ id: string }>(`/api/v1/websites/${websiteId}/expenses`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(payload),
+  });
+}

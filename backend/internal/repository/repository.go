@@ -92,7 +92,7 @@ type Repository interface {
 	Shifts(ctx context.Context, websiteID string, limit, offset int) ([]domain.Shift, error)
 	ShiftCashMovement(ctx context.Context, websiteID, shiftID, userID, movementType string, amountMinor int64, reason string) (domain.Shift, error)
 	CloseShift(ctx context.Context, websiteID, shiftID, userID string, countedCashMinor int64, note string) (domain.Shift, error)
-	Checkout(ctx context.Context, websiteID, userID, idempotencyKey string, items []domain.CheckoutItem, payments []domain.CheckoutPayment, discountMinor int64) (domain.Sale, error)
+	Checkout(ctx context.Context, websiteID, userID, idempotencyKey, customerName, dueDate string, items []domain.CheckoutItem, payments []domain.CheckoutPayment, discountMinor int64) (domain.Sale, error)
 	Sales(ctx context.Context, websiteID string, limit, offset int) ([]domain.Sale, int, error)
 	SaleByID(ctx context.Context, websiteID, saleID string) (domain.Sale, error)
 	VoidSale(ctx context.Context, websiteID, saleID, userID, reason string) (domain.Sale, error)
@@ -112,6 +112,18 @@ type Repository interface {
 	OpnameByID(ctx context.Context, websiteID, sessionID string) (domain.OpnameSession, error)
 	CountOpname(ctx context.Context, websiteID, sessionID string, counts map[string]int64) (domain.OpnameSession, error)
 	TransitionOpname(ctx context.Context, websiteID, sessionID, userID, action string) (domain.OpnameSession, error)
+
+	CreateManualJournal(ctx context.Context, websiteID, userID, memo string, lines []domain.JournalLine) (domain.JournalEntry, error)
+	RecordExpense(ctx context.Context, websiteID, userID, category string, amountMinor int64, note, expenseDate string) (domain.Expense, error)
+	Expenses(ctx context.Context, websiteID string, limit, offset int) ([]domain.Expense, error)
+	Receivables(ctx context.Context, websiteID string, limit, offset int) ([]domain.Receivable, error)
+	PayReceivable(ctx context.Context, websiteID, userID, receivableID string, amountMinor int64, note string) (domain.Receivable, error)
+	Payables(ctx context.Context, websiteID string) ([]domain.Payable, error)
+	ClosePeriod(ctx context.Context, websiteID, userID, period string) (domain.PeriodClose, error)
+	ReopenPeriod(ctx context.Context, websiteID, period string) (domain.PeriodClose, error)
+	PeriodCloses(ctx context.Context, websiteID string) ([]domain.PeriodClose, error)
+	AllJournals(ctx context.Context, websiteID string) ([]domain.JournalEntry, error)
+	AllSales(ctx context.Context, websiteID string) ([]domain.Sale, error)
 
 	Audit(ctx context.Context, websiteID, userID, action, entityType, entityID string) error
 }

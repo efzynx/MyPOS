@@ -25,7 +25,15 @@ import {
   listOpname,
   listPaymentMethods,
   listProductions,
+  listReceivables,
   listRecipes,
+  ownerDashboard,
+  OwnerDashboard,
+  Payable,
+  payReceivable,
+  Receivable,
+  recordExpense,
+  salesReportCsvUrl,
   listPurchases,
   listSales,
   listStock,
@@ -96,6 +104,12 @@ export default function HomePage() {
   const [productionForm, setProductionForm] = useState({ recipeId: "", batches: "1", actualYield: "1", waste: "0" });
   const [wasteForm, setWasteForm] = useState({ itemKey: "", quantity: "1", reason: "" });
   const [opnameCounts, setOpnameCounts] = useState<Record<string, string>>({});
+  const [dashboard, setDashboard] = useState<OwnerDashboard | null>(null);
+  const [receivables, setReceivables] = useState<Receivable[]>([]);
+  const [payables, setPayables] = useState<Payable[]>([]);
+  const [reportRange, setReportRange] = useState({ from: "", to: "" });
+  const [expenseForm, setExpenseForm] = useState({ category: "rent", amount: "0", note: "" });
+  const [receivablePay, setReceivablePay] = useState<Record<string, string>>({});
   const website = websites[0];
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const t = dictionaries[locale];
@@ -114,6 +128,10 @@ export default function HomePage() {
           ["recipes", t.recipes],
           ["master", t.masterData],
         ],
+      },
+      {
+        title: t.ownerReports,
+        links: [["reports", t.reports]],
       },
       {
         title: t.systemBrand,
@@ -135,6 +153,7 @@ export default function HomePage() {
     users: t.users,
     settings: t.settings,
     brand: t.brandWebsite,
+    reports: t.reports,
   };
 
   const labels = useMemo(
@@ -208,6 +227,16 @@ export default function HomePage() {
         setRecipes([]);
         setProductions([]);
         setOpnameSessions([]);
+      }
+      try {
+        setDashboard(await ownerDashboard(currentWebsite.id, "", "", session.access_token));
+        const balances = await listReceivables(currentWebsite.id, session.access_token);
+        setReceivables(balances.receivables);
+        setPayables(balances.payables);
+      } catch {
+        setDashboard(null);
+        setReceivables([]);
+        setPayables([]);
       }
     }
     // Refresh shortly before the access token expires so the session
@@ -454,6 +483,42 @@ export default function HomePage() {
     try {
       await transitionOpname(website.id, session.id, action, accessToken);
       await reloadProduction();
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+
+  async function reloadReports() {
+    if (!website || !accessToken) return;
+    setDashboard(await ownerDashboard(website.id, reportRange.from, reportRange.to, accessToken));
+    const balances = await listReceivables(website.id, accessToken);
+    setReceivables(balances.receivables);
+    setPayables(balances.payables);
+  }
+
+  async function onRecordExpense(event: FormEvent) {
+    event.preventDefault();
+    if (!website) return;
+    try {
+      await recordExpense(website.id, {
+        category: expenseForm.category,
+        amount_minor: Number(expenseForm.amount),
+        note: expenseForm.note,
+      }, accessToken);
+      await reloadReports();
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+  async function onPayReceivable(receivable: Receivable) {
+    if (!website) return;
+    try {
+      await payReceivable(website.id, receivable.id, Number(receivablePay[receivable.id] ?? 0), accessToken);
+      await reloadReports();
       setStatus(t.saved);
     } catch {
       setStatus(t.error);
@@ -1001,6 +1066,111 @@ export default function HomePage() {
             </section>
           ) : null}
 
+
+          {view === "reports" && website ? (
+            <section className="section panel">
+              <h2>{t.reports}</h2>
+              <form
+                className="form"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  try {
+                    await reloadReports();
+                  } catch {
+                    setStatus(t.error);
+                  }
+                }}
+              >
+                <div className="field">
+                  <label htmlFor="report-from">{t.from}</label>
+                  <input id="report-from" type="date" value={reportRange.from} onChange={(event) => setReportRange({ ...reportRange, from: event.target.value })} />
+                </div>
+                <div className="field">
+                  <label htmlFor="report-to">{t.to}</label>
+                  <input id="report-to" type="date" value={reportRange.to} onChange={(event) => setReportRange({ ...reportRange, to: event.target.value })} />
+                </div>
+                <button className="button" type="submit">{t.apply}</button>
+                <button
+                  className="button"
+                  type="button"
+                  onClick={async () => {
+                    const response = await fetch(salesReportCsvUrl(website.id, reportRange.from, reportRange.to), {
+                      headers: { Authorization: `Bearer ${accessToken}` },
+                    });
+                    const blob = await response.blob();
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = "sales-report.csv";
+                    link.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  {t.exportCsv}
+                </button>
+              </form>
+              {dashboard ? (
+                <dl className="meta-grid">
+                  <div className="meta-item"><dt>{t.netRevenue}</dt><dd>{dashboard.sales.net_revenue_minor}</dd></div>
+                  <div className="meta-item"><dt>{t.grossProfit}</dt><dd>{dashboard.sales.gross_profit_minor}</dd></div>
+                  <div className="meta-item"><dt>{t.operatingExpenses}</dt><dd>{dashboard.profit_loss.operating_expense_minor}</dd></div>
+                  <div className="meta-item"><dt>{t.netProfit}</dt><dd>{dashboard.profit_loss.net_profit_minor}</dd></div>
+                  <div className="meta-item"><dt>{t.cashBalance}</dt><dd>{dashboard.cash_balance_minor}</dd></div>
+                  <div className="meta-item"><dt>{t.receivablesPayables}</dt><dd>{dashboard.receivables_minor} / {dashboard.payables_minor}</dd></div>
+                  <div className="meta-item"><dt>{t.stock}</dt><dd>{dashboard.inventory_value_minor}</dd></div>
+                  <div className="meta-item"><dt>{t.shift}</dt><dd>{dashboard.open_shifts}</dd></div>
+                </dl>
+              ) : (
+                <p className="muted">{t.ownerOnly}</p>
+              )}
+              <h3>{t.recordExpense}</h3>
+              <form onSubmit={onRecordExpense} className="form">
+                <div className="field">
+                  <label htmlFor="expense-category">{t.expenseCategory}</label>
+                  <select id="expense-category" value={expenseForm.category} onChange={(event) => setExpenseForm({ ...expenseForm, category: event.target.value })}>
+                    <option value="salary">salary</option>
+                    <option value="rent">rent</option>
+                    <option value="utilities">utilities</option>
+                    <option value="transport">transport</option>
+                    <option value="other">other</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="expense-amount">{t.amount}</label>
+                  <input id="expense-amount" type="number" min="1" value={expenseForm.amount} onChange={(event) => setExpenseForm({ ...expenseForm, amount: event.target.value })} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="expense-note">{t.note}</label>
+                  <input id="expense-note" value={expenseForm.note} onChange={(event) => setExpenseForm({ ...expenseForm, note: event.target.value })} />
+                </div>
+                <button className="button" type="submit">{t.recordExpense}</button>
+              </form>
+              <h3>{t.receivablesPayables}</h3>
+              <ul>
+                {receivables.map((receivable) => (
+                  <li key={receivable.id}>
+                    {receivable.customer_name} - {t.remaining}: {receivable.remaining_minor} - {receivable.status}
+                    {receivable.due_date ? ` - ${t.dueDate}: ${receivable.due_date}` : ""}
+                    {receivable.remaining_minor > 0 ? (
+                      <>
+                        <input
+                          type="number"
+                          min="1"
+                          aria-label={`${t.pay} ${receivable.customer_name}`}
+                          value={receivablePay[receivable.id] ?? ""}
+                          onChange={(event) => setReceivablePay({ ...receivablePay, [receivable.id]: event.target.value })}
+                        />
+                        <button className="button" type="button" onClick={() => onPayReceivable(receivable)}>{t.pay}</button>
+                      </>
+                    ) : null}
+                  </li>
+                ))}
+                {payables.map((payable) => (
+                  <li key={payable.purchase_id}>{payable.supplier_name} ({payable.number}) - {t.remaining}: {payable.remaining_minor}</li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           {view === "brand" && website && brand ? (
             <section className="section panel">
               <h2>{t.brandWebsite}</h2>

@@ -53,8 +53,8 @@ SELECT COALESCE(SUM(refund_minor), 0)::bigint AS cash_refunds_minor
 FROM sale_returns WHERE shift_id = $1 AND refund_kind = 'cash';
 
 -- name: CreateSale :one
-INSERT INTO sales (website_id, shift_id, cashier_id, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+INSERT INTO sales (website_id, shift_id, cashier_id, customer_name, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 RETURNING *;
 
 -- name: CreateSaleItem :one

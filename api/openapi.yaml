@@ -1288,6 +1288,236 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/reports/sales:
+    get:
+      summary: Sales report for a date range, owner only
+      operationId: salesReport
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/reports/sales.csv:
+    get:
+      summary: Sales report CSV export with the same backend numbers
+      operationId: salesReportCsv
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/reports/profit-loss:
+    get:
+      summary: Profit and loss from journal accounts, owner only
+      operationId: profitLoss
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/reports/cash-flow:
+    get:
+      summary: Cash flow from the cash account, owner only
+      operationId: cashFlow
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/reports/chart-of-accounts:
+    get:
+      summary: Chart of accounts with trial balance, owner only
+      operationId: chartOfAccounts
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/reports/owner-dashboard:
+    get:
+      summary: Owner dashboard summary, owner only
+      operationId: ownerDashboard
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/journals/manual:
+    post:
+      summary: Create a balanced manual journal, owner only
+      operationId: createManualJournal
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [memo, lines], properties: { memo: { type: string }, lines: { type: array, items: { type: object, required: [account_code], properties: { account_code: { type: string }, debit_minor: { type: integer, format: int64 }, credit_minor: { type: integer, format: int64 } } } } } }
+      responses:
+        '201': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/expenses:
+    get:
+      summary: List operating expenses, owner only
+      operationId: listExpenses
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Record an operating expense paid from cash, owner only
+      operationId: recordExpense
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [category, amount_minor], properties: { category: { type: string, enum: [salary, rent, utilities, transport, other] }, amount_minor: { type: integer, format: int64 }, note: { type: string }, expense_date: { type: string, format: date } } }
+      responses:
+        '201': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/receivables:
+    get:
+      summary: Receivables and payables with remaining balances, owner only
+      operationId: listReceivables
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/receivables/{receivable_id}/payments:
+    post:
+      summary: Pay a receivable partially or in full, owner only
+      operationId: payReceivable
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - { name: receivable_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [amount_minor], properties: { amount_minor: { type: integer, format: int64 }, note: { type: string } } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/periods/close:
+    post:
+      summary: Close an accounting period, owner only
+      operationId: closePeriod
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [period], properties: { period: { type: string, example: '2026-12' } } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/periods/reopen:
+    post:
+      summary: Reopen a closed period, owner only
+      operationId: reopenPeriod
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [period], properties: { period: { type: string, example: '2026-12' } } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/periods:
+    get:
+      summary: List period closes, owner only
+      operationId: listPeriodCloses
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     bearerAuth:

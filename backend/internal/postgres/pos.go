@@ -248,7 +248,7 @@ func formatSaleNumber(format string, now time.Time, sequence int64) string {
 func sale(row db.Sale) domain.Sale {
 	return domain.Sale{
 		ID: uuidString(row.ID), WebsiteID: uuidString(row.WebsiteID),
-		ShiftID: uuidString(row.ShiftID), CashierID: uuidString(row.CashierID),
+		ShiftID: uuidString(row.ShiftID), CashierID: uuidString(row.CashierID), CustomerName: row.CustomerName,
 		Number: row.Number, Status: row.Status, IdempotencyKey: row.IdempotencyKey,
 		SubtotalMinor: row.SubtotalMinor, DiscountMinor: row.DiscountMinor,
 		TaxMinor: row.TaxMinor, ServiceChargeMinor: row.ServiceChargeMinor,
@@ -301,6 +301,9 @@ func addSaleJournalTx(ctx context.Context, queries *db.Queries, websiteID, userI
 		if payment.Kind == "cash" {
 			accountCode, accountName = "1100", "Cash"
 		}
+		if payment.Kind == "credit" {
+			accountCode, accountName = "1200", "Accounts receivable"
+		}
 		line := domain.JournalLine{AccountCode: accountCode, AccountName: accountName, DebitMinor: payment.AmountMinor}
 		if reversal {
 			line.DebitMinor, line.CreditMinor = 0, payment.AmountMinor
@@ -340,7 +343,7 @@ func addSaleJournalTx(ctx context.Context, queries *db.Queries, websiteID, userI
 	return addJournalTx(ctx, queries, websiteID, userID, sourceType, value.ID, "Sale "+value.Number, lines)
 }
 
-func (r *Repository) Checkout(ctx context.Context, websiteID, userID, idempotencyKey string, items []domain.CheckoutItem, payments []domain.CheckoutPayment, discountMinor int64) (domain.Sale, error) {
+func (r *Repository) Checkout(ctx context.Context, websiteID, userID, idempotencyKey, customerName, dueDate string, items []domain.CheckoutItem, payments []domain.CheckoutPayment, discountMinor int64) (domain.Sale, error) {
 	websiteUUID, err := parseUUID(websiteID)
 	if err != nil {
 		return domain.Sale{}, err
@@ -554,7 +557,7 @@ func (r *Repository) Checkout(ctx context.Context, websiteID, userID, idempotenc
 	}
 
 	row, err := queries.CreateSale(ctx, db.CreateSaleParams{
-		WebsiteID: websiteUUID, ShiftID: shiftUUID, CashierID: userUUID,
+		WebsiteID: websiteUUID, ShiftID: shiftUUID, CashierID: userUUID, CustomerName: customerName,
 		Number: number, Status: "completed", IdempotencyKey: idempotencyKey,
 		SubtotalMinor: subtotal, DiscountMinor: discountMinor, TaxMinor: tax,
 		ServiceChargeMinor: serviceCharge, RoundingMinor: rounding, TotalMinor: total,
@@ -609,6 +612,23 @@ func (r *Repository) Checkout(ctx context.Context, websiteID, userID, idempotenc
 			Reference: entry.payment.Reference,
 		}); err != nil {
 			return domain.Sale{}, mapErr(err)
+		}
+	}
+	for _, entry := range resolved {
+		if entry.method.Kind == "credit" && entry.payment.AmountMinor > 0 {
+			due := time.Now().UTC().AddDate(0, 0, 14)
+			if dueDate != "" {
+				if parsed, err := time.Parse("2006-01-02", dueDate); err == nil {
+					due = parsed
+				}
+			}
+			if _, err := queries.CreateReceivable(ctx, db.CreateReceivableParams{
+				WebsiteID: websiteUUID, SaleID: row.ID, CustomerName: customerName,
+				AmountMinor: entry.payment.AmountMinor,
+				DueDate:     pgtype.Date{Time: due, Valid: true},
+			}); err != nil {
+				return domain.Sale{}, err
+			}
 		}
 	}
 	decorated, err := r.decorateSale(ctx, queries, row)
@@ -847,6 +867,9 @@ func (r *Repository) ReturnSale(ctx context.Context, websiteID, saleID, userID, 
 	accountCode, accountName := "1110", "Non-cash clearing"
 	if refundKind == "cash" {
 		accountCode, accountName = "1100", "Cash"
+	}
+	if refundKind == "credit" {
+		accountCode, accountName = "1200", "Accounts receivable"
 	}
 	lines := []domain.JournalLine{
 		{AccountCode: "4100", AccountName: "Sales revenue", DebitMinor: refund},

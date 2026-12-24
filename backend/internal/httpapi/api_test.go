@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/efzynx/MyPOS/backend/internal/config"
 	"github.com/efzynx/MyPOS/backend/internal/store"
@@ -1067,5 +1069,187 @@ func TestCheckoutDeductsRecipeIngredients(t *testing.T) {
 		if balance.ItemType == "product" && balance.QuantityMilli != 0 {
 			t.Fatalf("product stock = %d, want 0", balance.QuantityMilli)
 		}
+	}
+}
+
+func TestAccountingReportsFlow(t *testing.T) {
+	handler := testHandler()
+	owner := login(t, handler, "owner@demo.mypos.local")
+	cashier := login(t, handler, "cashier@demo.mypos.local")
+
+	// Stock 10 products, then sell 2 cash and 1 on credit.
+	rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases", owner.AccessToken,
+		`{"supplier_id":"sup_demo","number":"PO-ACC","items":[{"item_type":"product","item_id":"prd_demo","quantity_ordered_milli":10000,"unit_cost_minor":600000}]}`)
+	var purchase struct {
+		ID    string `json:"id"`
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &purchase); err != nil {
+		t.Fatal(err)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases/"+purchase.ID+"/receive", owner.AccessToken,
+		`{"idempotency_key":"acc-recv","items":[{"purchase_item_id":"`+purchase.Items[0].ID+`","quantity_milli":10000}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("receive status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	// Credit payment method.
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/payment-methods", owner.AccessToken,
+		`{"name":"Tempo","kind":"credit"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create credit method status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var creditMethod struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &creditMethod); err != nil {
+		t.Fatal(err)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/shifts", cashier.AccessToken, `{"opening_cash_minor":100000}`); rec.Code != http.StatusCreated {
+		t.Fatalf("open shift status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/sales", cashier.AccessToken,
+		`{"idempotency_key":"acc-cash","items":[{"product_id":"prd_demo","quantity_milli":2000}],"payments":[{"payment_method_id":"pay_cash_demo","amount_minor":2000000,"tendered_minor":2000000}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("cash sale status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/sales", cashier.AccessToken,
+		`{"idempotency_key":"acc-credit","customer_name":"Budi","due_date":"2027-01-15","items":[{"product_id":"prd_demo","quantity_milli":1000}],"payments":[{"payment_method_id":"`+creditMethod.ID+`","amount_minor":1000000}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("credit sale status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// Receivable exists; pay it partially, overpay is rejected.
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/receivables", owner.AccessToken, "")
+	var balances struct {
+		Receivables []struct {
+			ID             string `json:"id"`
+			CustomerName   string `json:"customer_name"`
+			RemainingMinor int64  `json:"remaining_minor"`
+			Status         string `json:"status"`
+		} `json:"receivables"`
+		Payables []struct {
+			RemainingMinor int64 `json:"remaining_minor"`
+		} `json:"payables"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &balances); err != nil {
+		t.Fatal(err)
+	}
+	if len(balances.Receivables) != 1 || balances.Receivables[0].RemainingMinor != 1000000 || balances.Receivables[0].CustomerName != "Budi" {
+		t.Fatalf("receivables = %+v", balances.Receivables)
+	}
+	if len(balances.Payables) != 1 || balances.Payables[0].RemainingMinor != 6000000 {
+		t.Fatalf("payables = %+v", balances.Payables)
+	}
+	receivableID := balances.Receivables[0].ID
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/receivables/"+receivableID+"/payments", owner.AccessToken,
+		`{"amount_minor":1500000}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("overpay receivable status = %d, want 422", rec.Code)
+	}
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/receivables/"+receivableID+"/payments", owner.AccessToken,
+		`{"amount_minor":400000}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pay receivable status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var paid struct {
+		RemainingMinor int64  `json:"remaining_minor"`
+		Status         string `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &paid); err != nil {
+		t.Fatal(err)
+	}
+	if paid.RemainingMinor != 600000 || paid.Status != "partially_paid" {
+		t.Fatalf("paid receivable = %+v", paid)
+	}
+
+	// Operating expense and manual journal.
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/expenses", owner.AccessToken,
+		`{"category":"rent","amount_minor":500000,"note":"monthly rent"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("expense status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/journals/manual", owner.AccessToken,
+		`{"memo":"owner capital","lines":[{"account_code":"1100","debit_minor":5000000},{"account_code":"3100","credit_minor":5000000}]}`); rec.Code != http.StatusCreated {
+		t.Fatalf("manual journal status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/journals/manual", owner.AccessToken,
+		`{"memo":"unbalanced","lines":[{"account_code":"1100","debit_minor":100},{"account_code":"3100","credit_minor":99}]}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("unbalanced journal status = %d, want 422", rec.Code)
+	}
+
+	// Reports reconcile: revenue 3000000, COGS 1800000, rent 500000,
+	// net profit 700000. Cash: 2000000 sale + 400000 receivable
+	// + 5000000 capital - 500000 rent = 6900000.
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/reports/sales", owner.AccessToken, "")
+	var salesReport struct {
+		Transactions     int   `json:"transactions"`
+		NetRevenueMinor  int64 `json:"net_revenue_minor"`
+		COGSMinor        int64 `json:"cogs_minor"`
+		GrossProfitMinor int64 `json:"gross_profit_minor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &salesReport); err != nil {
+		t.Fatal(err)
+	}
+	if salesReport.Transactions != 2 || salesReport.NetRevenueMinor != 3000000 ||
+		salesReport.COGSMinor != 1800000 || salesReport.GrossProfitMinor != 1200000 {
+		t.Fatalf("sales report = %+v", salesReport)
+	}
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/reports/profit-loss", owner.AccessToken, "")
+	var profitLoss struct {
+		RevenueMinor          int64 `json:"revenue_minor"`
+		OperatingExpenseMinor int64 `json:"operating_expense_minor"`
+		NetProfitMinor        int64 `json:"net_profit_minor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &profitLoss); err != nil {
+		t.Fatal(err)
+	}
+	if profitLoss.RevenueMinor != 3000000 || profitLoss.OperatingExpenseMinor != 500000 || profitLoss.NetProfitMinor != 700000 {
+		t.Fatalf("profit loss = %+v", profitLoss)
+	}
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/reports/cash-flow", owner.AccessToken, "")
+	var cashFlow struct {
+		ClosingMinor int64 `json:"closing_minor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cashFlow); err != nil {
+		t.Fatal(err)
+	}
+	if cashFlow.ClosingMinor != 6900000 {
+		t.Fatalf("cash closing = %d, want 6900000", cashFlow.ClosingMinor)
+	}
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/reports/chart-of-accounts", owner.AccessToken, "")
+	var chart struct {
+		Balanced bool `json:"balanced"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &chart); err != nil {
+		t.Fatal(err)
+	}
+	if !chart.Balanced {
+		t.Fatal("trial balance is not balanced")
+	}
+	// Cashier cannot see owner reports.
+	if rec := request(handler, http.MethodGet, "/api/v1/websites/web_demo/reports/profit-loss", cashier.AccessToken, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("cashier profit-loss status = %d, want 403", rec.Code)
+	}
+	// CSV export carries the same backend numbers.
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/reports/sales.csv", owner.AccessToken, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "net_revenue,3000000") {
+		t.Fatalf("csv status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// Closing the current period blocks manual journals and expenses
+	// dated inside it; reopening restores posting.
+	period := time.Now().UTC().Format("2006-01")
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/periods/close", owner.AccessToken,
+		`{"period":"`+period+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("close period status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/expenses", owner.AccessToken,
+		`{"category":"other","amount_minor":1000}`); rec.Code != http.StatusConflict {
+		t.Fatalf("expense in closed period status = %d, want 409", rec.Code)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/periods/reopen", owner.AccessToken,
+		`{"period":"`+period+`"}`); rec.Code != http.StatusOK {
+		t.Fatalf("reopen period status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/expenses", owner.AccessToken,
+		`{"category":"other","amount_minor":1000}`); rec.Code != http.StatusCreated {
+		t.Fatalf("expense after reopen status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 }

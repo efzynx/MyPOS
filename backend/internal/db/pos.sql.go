@@ -75,15 +75,16 @@ func (q *Queries) CountSales(ctx context.Context, websiteID pgtype.UUID) (int64,
 }
 
 const createSale = `-- name: CreateSale :one
-INSERT INTO sales (website_id, shift_id, cashier_id, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-RETURNING id, website_id, shift_id, cashier_id, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer, void_reason, created_at
+INSERT INTO sales (website_id, shift_id, cashier_id, customer_name, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+RETURNING id, website_id, shift_id, cashier_id, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer, void_reason, created_at, customer_name
 `
 
 type CreateSaleParams struct {
 	WebsiteID          pgtype.UUID
 	ShiftID            pgtype.UUID
 	CashierID          pgtype.UUID
+	CustomerName       string
 	Number             string
 	Status             string
 	IdempotencyKey     string
@@ -104,6 +105,7 @@ func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, e
 		arg.WebsiteID,
 		arg.ShiftID,
 		arg.CashierID,
+		arg.CustomerName,
 		arg.Number,
 		arg.Status,
 		arg.IdempotencyKey,
@@ -139,6 +141,7 @@ func (q *Queries) CreateSale(ctx context.Context, arg CreateSaleParams) (Sale, e
 		&i.ReceiptFooter,
 		&i.VoidReason,
 		&i.CreatedAt,
+		&i.CustomerName,
 	)
 	return i, err
 }
@@ -411,7 +414,7 @@ func (q *Queries) GetPaymentMethodByID(ctx context.Context, arg GetPaymentMethod
 }
 
 const getSale = `-- name: GetSale :one
-SELECT id, website_id, shift_id, cashier_id, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer, void_reason, created_at FROM sales WHERE id = $1 AND website_id = $2
+SELECT id, website_id, shift_id, cashier_id, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer, void_reason, created_at, customer_name FROM sales WHERE id = $1 AND website_id = $2
 `
 
 type GetSaleParams struct {
@@ -442,12 +445,13 @@ func (q *Queries) GetSale(ctx context.Context, arg GetSaleParams) (Sale, error) 
 		&i.ReceiptFooter,
 		&i.VoidReason,
 		&i.CreatedAt,
+		&i.CustomerName,
 	)
 	return i, err
 }
 
 const getSaleByIdempotencyKey = `-- name: GetSaleByIdempotencyKey :one
-SELECT id, website_id, shift_id, cashier_id, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer, void_reason, created_at FROM sales WHERE website_id = $1 AND idempotency_key = $2
+SELECT id, website_id, shift_id, cashier_id, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer, void_reason, created_at, customer_name FROM sales WHERE website_id = $1 AND idempotency_key = $2
 `
 
 type GetSaleByIdempotencyKeyParams struct {
@@ -478,12 +482,13 @@ func (q *Queries) GetSaleByIdempotencyKey(ctx context.Context, arg GetSaleByIdem
 		&i.ReceiptFooter,
 		&i.VoidReason,
 		&i.CreatedAt,
+		&i.CustomerName,
 	)
 	return i, err
 }
 
 const getSaleForUpdate = `-- name: GetSaleForUpdate :one
-SELECT id, website_id, shift_id, cashier_id, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer, void_reason, created_at FROM sales WHERE id = $1 AND website_id = $2 FOR UPDATE
+SELECT id, website_id, shift_id, cashier_id, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer, void_reason, created_at, customer_name FROM sales WHERE id = $1 AND website_id = $2 FOR UPDATE
 `
 
 type GetSaleForUpdateParams struct {
@@ -514,6 +519,7 @@ func (q *Queries) GetSaleForUpdate(ctx context.Context, arg GetSaleForUpdatePara
 		&i.ReceiptFooter,
 		&i.VoidReason,
 		&i.CreatedAt,
+		&i.CustomerName,
 	)
 	return i, err
 }
@@ -680,7 +686,7 @@ func (q *Queries) ListSalePayments(ctx context.Context, saleID pgtype.UUID) ([]S
 }
 
 const listSales = `-- name: ListSales :many
-SELECT id, website_id, shift_id, cashier_id, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer, void_reason, created_at FROM sales WHERE website_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3
+SELECT id, website_id, shift_id, cashier_id, number, status, idempotency_key, subtotal_minor, discount_minor, tax_minor, service_charge_minor, rounding_minor, total_minor, cogs_minor, brand_name, receipt_header, receipt_footer, void_reason, created_at, customer_name FROM sales WHERE website_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3
 `
 
 type ListSalesParams struct {
@@ -718,6 +724,7 @@ func (q *Queries) ListSales(ctx context.Context, arg ListSalesParams) ([]Sale, e
 			&i.ReceiptFooter,
 			&i.VoidReason,
 			&i.CreatedAt,
+			&i.CustomerName,
 		); err != nil {
 			return nil, err
 		}

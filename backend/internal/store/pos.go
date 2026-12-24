@@ -180,7 +180,7 @@ func formatSaleNumber(format string, now time.Time, sequence int64) string {
 	return number
 }
 
-func (s *Store) Checkout(_ context.Context, websiteID, userID, idempotencyKey string, items []domain.CheckoutItem, payments []domain.CheckoutPayment, discountMinor int64) (domain.Sale, error) {
+func (s *Store) Checkout(_ context.Context, websiteID, userID, idempotencyKey, customerName, dueDate string, items []domain.CheckoutItem, payments []domain.CheckoutPayment, discountMinor int64) (domain.Sale, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensurePOSMaps()
@@ -304,7 +304,7 @@ func (s *Store) Checkout(_ context.Context, websiteID, userID, idempotencyKey st
 	s.sequences[sequenceKey]++
 	brand := s.brands[websiteID]
 	sale := domain.Sale{
-		ID: s.nextID("sal"), WebsiteID: websiteID, ShiftID: shiftID, CashierID: userID,
+		ID: s.nextID("sal"), WebsiteID: websiteID, ShiftID: shiftID, CashierID: userID, CustomerName: customerName,
 		Number: formatSaleNumber(settings.TransactionNumberFormat, now, s.sequences[sequenceKey]),
 		Status: "completed", IdempotencyKey: idempotencyKey,
 		SubtotalMinor: subtotal, DiscountMinor: discountMinor, TaxMinor: tax,
@@ -341,6 +341,19 @@ func (s *Store) Checkout(_ context.Context, websiteID, userID, idempotencyKey st
 	}
 	sale.COGSMinor = cogs
 	s.sales[sale.ID] = sale
+	for _, payment := range salePayments {
+		if payment.Kind == "credit" && payment.AmountMinor > 0 {
+			due := dueDate
+			if due == "" {
+				due = now.AddDate(0, 0, 14).Format("2006-01-02")
+			}
+			s.receivables = append(s.receivables, domain.Receivable{
+				ID: s.nextID("rcv"), WebsiteID: websiteID, SaleID: sale.ID,
+				CustomerName: customerName, AmountMinor: payment.AmountMinor,
+				DueDate: due, CreatedAt: now,
+			})
+		}
+	}
 	s.addSaleJournalLocked(websiteID, userID, sale, false)
 	return s.decorateSale(sale), nil
 }
@@ -351,6 +364,9 @@ func (s *Store) addSaleJournalLocked(websiteID, userID string, sale domain.Sale,
 		accountCode, accountName := "1110", "Non-cash clearing"
 		if payment.Kind == "cash" {
 			accountCode, accountName = "1100", "Cash"
+		}
+		if payment.Kind == "credit" {
+			accountCode, accountName = "1200", "Accounts receivable"
 		}
 		line := domain.JournalLine{AccountCode: accountCode, AccountName: accountName, DebitMinor: payment.AmountMinor}
 		if reversal {
@@ -523,6 +539,9 @@ func (s *Store) ReturnSale(_ context.Context, websiteID, saleID, userID, refundK
 	accountCode, accountName := "1110", "Non-cash clearing"
 	if refundKind == "cash" {
 		accountCode, accountName = "1100", "Cash"
+	}
+	if refundKind == "credit" {
+		accountCode, accountName = "1200", "Accounts receivable"
 	}
 	lines := []domain.JournalLine{
 		{AccountCode: "4100", AccountName: "Sales revenue", DebitMinor: refund},

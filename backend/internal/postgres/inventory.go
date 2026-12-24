@@ -366,12 +366,17 @@ func (r *Repository) PurchaseByID(ctx context.Context, websiteID, purchaseID str
 }
 
 func addJournalTx(ctx context.Context, queries *db.Queries, websiteID, userID pgtype.UUID, sourceType, sourceID, memo string, lines []domain.JournalLine) error {
+	_, err := addJournalTxReturning(ctx, queries, websiteID, userID, sourceType, sourceID, memo, lines)
+	return err
+}
+
+func addJournalTxReturning(ctx context.Context, queries *db.Queries, websiteID, userID pgtype.UUID, sourceType, sourceID, memo string, lines []domain.JournalLine) (pgtype.UUID, error) {
 	entry, err := queries.CreateJournalEntry(ctx, db.CreateJournalEntryParams{
 		WebsiteID: websiteID, SourceType: sourceType, SourceID: sourceID,
 		Memo: memo, CreatedBy: userID,
 	})
 	if err != nil {
-		return err
+		return pgtype.UUID{}, err
 	}
 	for _, line := range lines {
 		if err := queries.CreateJournalLine(ctx, db.CreateJournalLineParams{
@@ -379,10 +384,10 @@ func addJournalTx(ctx context.Context, queries *db.Queries, websiteID, userID pg
 			AccountName: line.AccountName, DebitMinor: line.DebitMinor,
 			CreditMinor: line.CreditMinor,
 		}); err != nil {
-			return err
+			return pgtype.UUID{}, err
 		}
 	}
-	return nil
+	return entry.ID, nil
 }
 
 func (r *Repository) ReceivePurchase(ctx context.Context, websiteID, purchaseID, userID, idempotencyKey string, items []domain.ReceiveItem) (domain.PurchaseReceipt, error) {

@@ -164,6 +164,8 @@ func (a *API) checkout(w http.ResponseWriter, r *http.Request) {
 	req, ok := decode[struct {
 		IdempotencyKey string                   `json:"idempotency_key"`
 		DiscountMinor  int64                    `json:"discount_minor"`
+		CustomerName   string                   `json:"customer_name"`
+		DueDate        string                   `json:"due_date"`
 		Items          []domain.CheckoutItem    `json:"items"`
 		Payments       []domain.CheckoutPayment `json:"payments"`
 	}](a, w, r)
@@ -181,7 +183,7 @@ func (a *API) checkout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sale, err := a.repo.Checkout(r.Context(), membership.WebsiteID, currentUser(r).ID,
-		strings.TrimSpace(req.IdempotencyKey), req.Items, req.Payments, req.DiscountMinor)
+		strings.TrimSpace(req.IdempotencyKey), strings.TrimSpace(req.CustomerName), strings.TrimSpace(req.DueDate), req.Items, req.Payments, req.DiscountMinor)
 	switch {
 	case errors.Is(err, repository.ErrShiftRequired):
 		a.writeError(w, r, http.StatusUnprocessableEntity, "shift_required", "Open a shift before checkout")

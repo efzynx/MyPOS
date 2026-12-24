@@ -618,3 +618,5 @@ Bagian berikut boleh kosong, dummy, atau TBD pada template dan diisi saat dipaka
 
 - Processed products carry versioned recipes with COGS and margin, production consumes ingredients and produces finished stock atomically with waste costed separately, waste is recorded with reasons, and stock opname compares physical counts against a cutoff snapshot through submission, owner approval, and posted adjustments. Made-to-order recipes deduct ingredients at checkout.
 - The web experience starts on a dedicated login screen; the application shell and its menus appear only after sign-in, and each implemented module has its own page reachable from the sidebar.
+
+- Owners get reconciled sales, profit and loss, and cash flow reports plus a dashboard, receivables from credit sales with partial payments, payables from purchases, operating expenses, manual journals, a chart of accounts with trial balance, period closing, and CSV export. Sensitive reports are owner-only.

@@ -59,6 +59,18 @@ type DocumentSequence struct {
 	LastValue    int64
 }
 
+type Expense struct {
+	ID          pgtype.UUID
+	WebsiteID   pgtype.UUID
+	Category    string
+	AccountCode string
+	AmountMinor int64
+	Note        string
+	ExpenseDate pgtype.Date
+	CreatedBy   pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
+}
+
 type JournalEntry struct {
 	ID         pgtype.UUID
 	WebsiteID  pgtype.UUID
@@ -107,6 +119,15 @@ type PaymentMethod struct {
 	Name      string
 	Kind      string
 	Active    bool
+}
+
+type PeriodClose struct {
+	ID         pgtype.UUID
+	WebsiteID  pgtype.UUID
+	Period     string
+	ClosedBy   pgtype.UUID
+	ClosedAt   pgtype.Timestamptz
+	ReopenedAt pgtype.Timestamptz
 }
 
 type Product struct {
@@ -208,6 +229,27 @@ type RawMaterial struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type Receivable struct {
+	ID           pgtype.UUID
+	WebsiteID    pgtype.UUID
+	SaleID       pgtype.UUID
+	CustomerName string
+	AmountMinor  int64
+	PaidMinor    int64
+	DueDate      pgtype.Date
+	CreatedAt    pgtype.Timestamptz
+}
+
+type ReceivablePayment struct {
+	ID           pgtype.UUID
+	WebsiteID    pgtype.UUID
+	ReceivableID pgtype.UUID
+	AmountMinor  int64
+	Note         string
+	CreatedBy    pgtype.UUID
+	CreatedAt    pgtype.Timestamptz
+}
+
 type Recipe struct {
 	ID                  pgtype.UUID
 	WebsiteID           pgtype.UUID
@@ -249,6 +291,7 @@ type Sale struct {
 	ReceiptFooter      string
 	VoidReason         string
 	CreatedAt          pgtype.Timestamptz
+	CustomerName       string
 }
 
 type SaleItem struct {

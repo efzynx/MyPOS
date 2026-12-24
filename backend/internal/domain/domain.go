@@ -397,6 +397,7 @@ type Sale struct {
 	WebsiteID          string        `json:"website_id"`
 	ShiftID            string        `json:"shift_id,omitempty"`
 	CashierID          string        `json:"cashier_id"`
+	CustomerName       string        `json:"customer_name,omitempty"`
 	CashierName        string        `json:"cashier_name"`
 	Number             string        `json:"number"`
 	Status             string        `json:"status"`
@@ -555,4 +556,56 @@ type OpnameSession struct {
 	Items              []OpnameItem `json:"items,omitempty"`
 	VarianceValueMinor int64        `json:"variance_value_minor"`
 	CreatedAt          time.Time    `json:"created_at"`
+}
+
+type Expense struct {
+	ID          string    `json:"id"`
+	WebsiteID   string    `json:"website_id"`
+	Category    string    `json:"category"`
+	AccountCode string    `json:"account_code"`
+	AmountMinor int64     `json:"amount_minor"`
+	Note        string    `json:"note"`
+	ExpenseDate string    `json:"expense_date"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type Receivable struct {
+	ID             string    `json:"id"`
+	WebsiteID      string    `json:"website_id"`
+	SaleID         string    `json:"sale_id,omitempty"`
+	CustomerName   string    `json:"customer_name"`
+	AmountMinor    int64     `json:"amount_minor"`
+	PaidMinor      int64     `json:"paid_minor"`
+	RemainingMinor int64     `json:"remaining_minor"`
+	DueDate        string    `json:"due_date,omitempty"`
+	Status         string    `json:"status"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+type Payable struct {
+	PurchaseID     string    `json:"purchase_id"`
+	Number         string    `json:"number"`
+	SupplierName   string    `json:"supplier_name"`
+	AmountMinor    int64     `json:"amount_minor"`
+	PaidMinor      int64     `json:"paid_minor"`
+	RemainingMinor int64     `json:"remaining_minor"`
+	ExpectedDate   string    `json:"expected_date,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+type AccountBalance struct {
+	AccountCode  string `json:"account_code"`
+	AccountName  string `json:"account_name"`
+	DebitMinor   int64  `json:"debit_minor"`
+	CreditMinor  int64  `json:"credit_minor"`
+	BalanceMinor int64  `json:"balance_minor"`
+}
+
+type PeriodClose struct {
+	ID         string     `json:"id"`
+	WebsiteID  string     `json:"website_id"`
+	Period     string     `json:"period"`
+	ClosedAt   time.Time  `json:"closed_at"`
+	ReopenedAt *time.Time `json:"reopened_at,omitempty"`
+	Closed     bool       `json:"closed"`
 }

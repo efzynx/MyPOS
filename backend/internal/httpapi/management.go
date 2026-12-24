@@ -495,7 +495,7 @@ func (a *API) listPaymentMethods(w http.ResponseWriter, r *http.Request) {
 
 func validPaymentKind(kind string) bool {
 	switch kind {
-	case "cash", "card", "transfer", "ewallet", "qris", "other":
+	case "cash", "card", "transfer", "ewallet", "qris", "credit", "other":
 		return true
 	default:
 		return false
