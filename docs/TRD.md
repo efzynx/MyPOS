@@ -76,6 +76,8 @@ Headings and prose should sound like a person wrote them. Name the subject direc
 
 Code should be understandable without depending on comments. Use clear names and responsibilities. Comments are sparse and explain only a non-obvious reason, business constraint, external limitation, workaround, or security and consistency decision. Do not comment every line or block, repeat what the code already says, or add file headers, banners, and section dividers that carry no information.
 
+Commit messages use natural English and name the change directly, such as `Update API`, `Add product search`, `Fix stock total`, or `Write session notes`. Do not use template prefixes such as `feat:`, `fix:`, `docs:`, `test:`, or `chore:`, and do not add a scope in parentheses.
+
 ## Testing requirements
 
 Follow [TESTING.md](TESTING.md). Testing covers Go unit tests, PostgreSQL integration tests, OpenAPI contract tests, database migrations, web component and Playwright tests, Kotlin unit tests, Compose UI tests, and instrumented Android tests.

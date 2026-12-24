@@ -125,7 +125,7 @@ Skenario ujung ke ujung yang paling penting adalah pembelian atau penerimaan sto
 
 Kerjakan perubahan dalam potongan kecil yang mudah direview dan sesuai fase roadmap serta modul yang sedang dibangun. Jangan memperluas ruang lingkup diam-diam. Kalau ruang lingkup berubah, catat di PRD atau roadmap.
 
-Perubahan backend, web, dan mobile dikoordinasikan lewat kontrak API. Commit message memakai Conventional Commits, misalnya `feat(backend): ...`, `feat(web): ...`, `feat(mobile): ...`, `fix(pos): ...`, `docs: ...`, `test: ...`, dan `chore: ...`.
+Perubahan backend, web, dan mobile dikoordinasikan lewat kontrak API. Commit message ditulis natural dalam Bahasa Inggris dan langsung menyebut perubahan yang dilakukan, misalnya `Update API`, `Add product search`, `Fix stock total`, atau `Write session notes`. Jangan memakai awalan template seperti `feat:`, `fix:`, `docs:`, `test:`, `chore:`, atau scope dalam kurung seperti `feat(backend):`.
 
 Jangan commit secret, kredensial, token, private key, data produksi, atau data client. Jangan commit hasil build, database lokal, file sementara, atau aset biner besar tanpa persetujuan maintainer mengenai lokasi dan tujuannya.
 
