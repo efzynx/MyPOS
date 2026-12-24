@@ -18,9 +18,23 @@ Sebelum mengerjakan fitur, baca bagian yang relevan dari dokumen berikut.
 
 Kalau permintaan baru bertentangan dengan dokumen tersebut, sampaikan konfliknya. Setelah arah barunya disetujui maintainer, ubah dokumen yang terdampak pada perubahan yang sama.
 
-## Cara menulis
+## Bahasa dan cara menulis
 
-Gunakan Bahasa Indonesia saat berkomunikasi dengan maintainer. Jawaban sebaiknya langsung ke inti, teknis, dan tidak berputar-putar. Jangan memakai emoji atau emotikon di chat, commit message, komentar kode, maupun dokumentasi.
+Komunikasi personal dengan maintainer memakai Bahasa Indonesia. Jawaban sebaiknya langsung ke inti, teknis, dan tidak berputar-putar.
+
+Dokumentasi repo memakai Bahasa Inggris. Ini berlaku untuk README, PRD, roadmap, testing, architecture, panduan deployment, dan dokumen teknis lain. Nama branch, commit message, judul dan deskripsi pull request, komentar review, nama file, identifier kode, dan komentar kode juga memakai Bahasa Inggris. `AGENTS.md` boleh tetap memakai Bahasa Indonesia karena file ini adalah panduan kerja personal untuk maintainer, tetapi aturan bahasa di dalamnya tetap berlaku untuk file dan pekerjaan lain.
+
+Dokumen lama yang masih memakai Bahasa Indonesia diterjemahkan ke Bahasa Inggris secara bertahap. Perubahan baru pada dokumen tersebut memakai Bahasa Inggris, dan satu dokumen tidak dicampur dua bahasa tanpa alasan yang jelas. Jangan menganggap dokumen lama sudah sesuai aturan ini sebelum terjemahannya selesai dan diperiksa.
+
+Aplikasi mendukung dua bahasa: Bahasa Inggris (`en`) dan Bahasa Indonesia (`id`). Bahasa Inggris adalah bahasa bawaan template, sedangkan Bahasa Indonesia harus tersedia sebagai pilihan yang lengkap, bukan terjemahan sebagian. Pengguna dapat mengganti bahasa dari aplikasi, dan pilihan itu disimpan per pengguna atau perangkat. Website atau client dapat menentukan bahasa awal melalui konfigurasi brand atau website, tetapi pilihan pengguna tetap bisa mengubahnya.
+
+Semua teks yang dilihat pengguna di web dan mobile harus berasal dari resource bahasa, bukan ditulis langsung di komponen. Ini mencakup menu, tombol, label form, pesan validasi, dialog, notifikasi, laporan, dan teks bawaan struk. Nama brand, nama produk, alamat, dan isi lain yang dimasukkan client tidak diterjemahkan otomatis.
+
+Setiap kunci bahasa baru harus ditambahkan ke `en` dan `id` pada perubahan yang sama. Jangan membiarkan satu bahasa memakai teks bahasa lain sebagai fallback diam-diam. Format tanggal, angka, mata uang, dan zona waktu mengikuti locale serta konfigurasi website, bukan ditulis tetap mengikuti satu negara.
+
+API memakai kode error yang stabil dan pesan fallback Bahasa Inggris. Web dan mobile menerjemahkan pesan yang ditampilkan ke pengguna berdasarkan kode tersebut. Jangan menjadikan kalimat error dari backend sebagai satu-satunya teks yang dilihat pengguna.
+
+Jangan memakai emoji atau emotikon di chat, commit message, komentar kode, maupun dokumentasi.
 
 Judul dan subjudul ditulis seperti bahasa manusia biasa. Langsung sebut isi bagiannya, misalnya “Cara menulis kode” atau “Aturan transaksi”. Hindari gaya template dokumen yang kaku, judul generik yang tidak memberi informasi, dan kalimat pembuka seperti “dokumen ini bertujuan untuk”, “berikut adalah”, atau “pada bagian ini akan dijelaskan”. Kalau maksudnya bisa disampaikan dalam satu kalimat sederhana, jangan dibuat menjadi paragraf panjang.
 
@@ -102,7 +116,7 @@ Ikuti [TESTING.md](docs/TESTING.md). Perubahan perlu mempertimbangkan unit test 
 
 Web membutuhkan component test dan Playwright end-to-end test untuk alur POS, inventaris, dan laporan yang penting. Mobile membutuhkan unit test Kotlin, Compose UI test, dan instrumented test Android untuk alur penting.
 
-Testing juga harus mencakup sinkronisasi offline, retry, duplikasi, konflik, pemulihan, isolasi tenant, keamanan, aksesibilitas, dan layout ponsel, tablet, serta desktop. Printer, scanner, dan laci kas diuji bila integrasinya masuk ruang lingkup. Bug yang diperbaiki perlu regression test bila masuk akal untuk diautomasi.
+Testing juga harus mencakup kesetaraan kunci bahasa `en` dan `id`, pergantian bahasa, format tanggal, angka, dan mata uang, sinkronisasi offline, retry, duplikasi, konflik, pemulihan, isolasi tenant, keamanan, aksesibilitas, dan layout ponsel, tablet, serta desktop. Printer, scanner, dan laci kas diuji bila integrasinya masuk ruang lingkup. Bug yang diperbaiki perlu regression test bila masuk akal untuk diautomasi.
 
 Skenario ujung ke ujung yang paling penting adalah pembelian atau penerimaan stok, mutasi stok, alur resep atau produksi bila aktif, penjualan POS, pembayaran atau piutang, pencatatan HPP, jurnal, dashboard, dan rekonsiliasi laporan.
 
@@ -120,6 +134,6 @@ Jaga pekerjaan kontributor lain. Jangan menulis ulang atau menghapus perubahan o
 
 Pekerjaan dianggap selesai bila implementasinya sesuai PRD, fase roadmap, arsitektur, dan konfigurasi client yang aktif. Otorisasi backend dan isolasi `website_id` harus ditegakkan. Perhitungan bisnis dan perubahan status harus teruji.
 
-Perubahan API harus diikuti pembaruan OpenAPI dan client yang terdampak. Keadaan error dan offline di web atau mobile harus ditangani bila relevan. Dokumentasi diperbarui bila perilaku, ruang lingkup, konfigurasi, atau cara operasional berubah.
+Perubahan API harus diikuti pembaruan OpenAPI dan client yang terdampak. Teks pengguna baru harus tersedia dalam Bahasa Inggris dan Bahasa Indonesia. Keadaan error dan offline di web atau mobile harus ditangani bila relevan. Dokumentasi diperbarui bila perilaku, ruang lingkup, konfigurasi, atau cara operasional berubah.
 
 Test otomatis yang relevan harus lulus. Bila verifikasi perangkat, perangkat keras, deployment, atau pemeriksaan manual masih belum dilakukan, sebutkan secara eksplisit dan jangan menyebut pekerjaan itu sudah sepenuhnya selesai.
