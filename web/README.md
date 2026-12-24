@@ -19,3 +19,13 @@ npm run test:i18n
 npm run typecheck
 npm run build
 ```
+
+## Session
+
+The access token is kept in memory only. The refresh token stays in an
+`httpOnly` cookie set by the API, so JavaScript never reads or stores it.
+On reload the client calls the refresh endpoint to restore the session,
+then schedules the next refresh shortly before the access token expires.
+Refresh is serialized across tabs with the Web Locks API so two tabs do
+not rotate the same token. Logging out revokes the session on the server
+and clears the cookie.

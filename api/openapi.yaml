@@ -35,7 +35,7 @@ paths:
                       $ref: '#/components/schemas/BrandPreset'
   /api/v1/auth/login:
     post:
-      summary: Log in with email and password
+      summary: Log in with email and password. Web clients also receive the refresh token as an httpOnly cookie and an empty refresh_token in the body
       operationId: login
       requestBody:
         required: true
@@ -59,7 +59,7 @@ paths:
 
   /api/v1/auth/refresh:
     post:
-      summary: Rotate a refresh token and issue a new access token
+      summary: Rotate a refresh token and issue a new access token. Web clients send no body and use the httpOnly refresh cookie with the X-MyPOS-Client web header
       operationId: refresh
       requestBody:
         required: true

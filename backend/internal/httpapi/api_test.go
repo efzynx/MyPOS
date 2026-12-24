@@ -344,3 +344,115 @@ func TestPaymentMethodsAndProfilePassword(t *testing.T) {
 		t.Fatalf("current session after password change status = %d, want 200", rec.Code)
 	}
 }
+
+func TestWebCookieRefreshFlow(t *testing.T) {
+	cfg := config.Config{TokenSecret: "test-secret", DummyPassword: "dummy-password", CORSOrigins: []string{"http://localhost:3000"}}
+	handler := New(store.NewSeeded(cfg.DummyPassword), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	body, _ := json.Marshal(map[string]string{"email": "owner@demo.mypos.local", "password": "dummy-password"})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(body))
+	req.Header.Set("X-MyPOS-Client", "web")
+	req.Header.Set("Origin", "http://localhost:3000")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("web login status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:3000" {
+		t.Fatalf("CORS origin = %q", got)
+	}
+	var payload sessionPayload
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.RefreshToken != "" {
+		t.Fatal("web login must not expose the refresh token in the body")
+	}
+	var refreshCookie *http.Cookie
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == "mypos_refresh" {
+			refreshCookie = cookie
+		}
+	}
+	if refreshCookie == nil || refreshCookie.Value == "" {
+		t.Fatal("login did not set the refresh cookie")
+	}
+	if !refreshCookie.HttpOnly || refreshCookie.Path != "/api/v1/auth" || refreshCookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("refresh cookie attributes = %+v", refreshCookie)
+	}
+
+	// Cookie refresh without the client header is rejected as CSRF.
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", nil)
+	req.AddCookie(refreshCookie)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cookie refresh without header status = %d, want 403", rec.Code)
+	}
+
+	// With the header it rotates and sets a new cookie.
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", nil)
+	req.Header.Set("X-MyPOS-Client", "web")
+	req.AddCookie(refreshCookie)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cookie refresh status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	rotated := ""
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == "mypos_refresh" {
+			rotated = cookie.Value
+		}
+	}
+	if rotated == "" || rotated == refreshCookie.Value {
+		t.Fatal("cookie refresh did not rotate the cookie")
+	}
+
+	// Logout clears the cookie.
+	var refreshed sessionPayload
+	if err := json.Unmarshal(rec.Body.Bytes(), &refreshed); err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+	req.Header.Set("Authorization", "Bearer "+refreshed.AccessToken)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("logout status = %d", rec.Code)
+	}
+	cleared := false
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == "mypos_refresh" && cookie.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatal("logout did not clear the refresh cookie")
+	}
+}
+
+func TestCORSPreflightAndDisallowedOrigin(t *testing.T) {
+	cfg := config.Config{TokenSecret: "test-secret", CORSOrigins: []string{"http://localhost:3000"}}
+	handler := New(store.NewSeeded(""), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	req := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/login", nil)
+	req.Header.Set("Origin", "http://localhost:3000")
+	req.Header.Set("Access-Control-Request-Method", "POST")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("preflight status = %d", rec.Code)
+	}
+	if rec.Header().Get("Access-Control-Allow-Credentials") != "true" {
+		t.Fatal("preflight must allow credentials for the configured origin")
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("disallowed origin must not receive CORS headers")
+	}
+}

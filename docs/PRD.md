@@ -609,3 +609,5 @@ Bagian berikut boleh kosong, dummy, atau TBD pada template dan diisi saat dipaka
 - Login is now backed by stored password hashes and revocable sessions when PostgreSQL is configured. Dummy users still exist only as template seed data and must be replaced or removed for a client.
 
 - Owners can now manage websites, brand, users, settings, and payment methods. The last active owner of a website is protected from demotion, deactivation, and removal.
+
+- Web users stay signed in across reloads through a protected refresh cookie and automatic token refresh, without storing the refresh token in page storage.

@@ -6,6 +6,8 @@ The foundation serves health, brand presets, login, refresh, logout, session lis
 
 When `DATABASE_URL` is set, the API uses PostgreSQL through `pgx` and generated `sqlc` queries, and `MYPOS_TOKEN_SECRET` is required. Passwords are stored as bcrypt hashes. Access tokens are short-lived and bound to a server-side session, refresh tokens are opaque, stored only as SHA-256 hashes, rotated on every refresh, and revoked on logout. Presenting a rotated refresh token again revokes the whole session. Login attempts are rate limited per email and client address.
 
+For the web client, login and refresh also set the refresh token as an `httpOnly`, `SameSite=Lax` cookie scoped to `/api/v1/auth`, and the token is omitted from the response body when the request carries `X-MyPOS-Client: web`. Cookie refresh requires that custom header, which a cross-site form cannot set. Logout clears the cookie. Non-web clients such as Android keep using the refresh token in the body. CORS reflects only origins listed in `MYPOS_CORS_ORIGINS` with credentials allowed. Set `MYPOS_COOKIE_SECURE=true` behind HTTPS in production.
+
 When `DATABASE_URL` is not set, the API falls back to in-memory dummy data for local template work. That mode is not production storage.
 
 ## Run with PostgreSQL

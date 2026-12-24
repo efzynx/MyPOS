@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { brandPresets, defaultBrand } from "@/lib/brand";
 import { dictionaries, Locale } from "@/lib/i18n";
 import {
@@ -13,6 +13,9 @@ import {
   listPaymentMethods,
   listWebsiteUsers,
   login,
+  logout,
+  refreshSession,
+  Session,
   PaymentMethod,
   updateBrand,
   updateSettings,
@@ -42,6 +45,7 @@ export default function HomePage() {
   const [newUser, setNewUser] = useState({ name: "", email: "", password: "", role: "cashier" as WebsiteUser["role"] });
   const [newPayment, setNewPayment] = useState({ name: "", kind: "cash" });
   const website = websites[0];
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const t = dictionaries[locale];
   const preset = brandPresets.find((item) => item.id === presetId) ?? defaultBrand;
 
@@ -109,41 +113,97 @@ export default function HomePage() {
     [t],
   );
 
+  const applySession = useCallback(async (session: Session) => {
+    setWebsites(session.websites);
+    setAccessToken(session.access_token);
+    const currentWebsite = session.websites[0];
+    if (currentWebsite) {
+      setBrand(await getBrand(currentWebsite.id, session.access_token));
+      setSettings(await getSettings(currentWebsite.id, session.access_token));
+      setPayments((await listPaymentMethods(currentWebsite.id, session.access_token)).data);
+      try {
+        setUsers((await listWebsiteUsers(currentWebsite.id, session.access_token)).data);
+        setUsersForbidden(false);
+      } catch {
+        setUsers([]);
+        setUsersForbidden(true);
+      }
+      const entries = await Promise.all(
+        resources.map(async (resource) => {
+          try {
+            const result = await listMasterData(currentWebsite.id, resource, session.access_token);
+            return [resource, result.data.length] as const;
+          } catch {
+            return [resource, 0] as const;
+          }
+        }),
+      );
+      setCounts(Object.fromEntries(entries));
+    }
+    // Refresh shortly before the access token expires so the session
+    // continues without asking for the password again.
+    if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    const refreshInMs = Math.max(5000, new Date(session.access_expires_at).getTime() - Date.now() - 60000);
+    refreshTimer.current = setTimeout(() => {
+      void refreshSession()
+        .then(applySession)
+        .catch(() => {
+          setAccessToken("");
+          setWebsites([]);
+          setBrand(null);
+          setSettings(null);
+          setUsers([]);
+          setPayments([]);
+          setCounts({});
+        });
+    }, refreshInMs);
+  }, []);
+
+  // Restore the session from the httpOnly refresh cookie after a reload.
+  useEffect(() => {
+    let cancelled = false;
+    void refreshSession()
+      .then(async (session) => {
+        if (!cancelled) {
+          await applySession(session);
+          setStatus(dictionaries.en.sessionRestored);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    };
+  }, [applySession]);
+
   async function onLogin(event: FormEvent) {
     event.preventDefault();
     setStatus(t.loading);
     try {
       const session = await login(email, password);
-      setWebsites(session.websites);
-      setAccessToken(session.access_token);
-      const website = session.websites[0];
-      if (website) {
-        setBrand(await getBrand(website.id, session.access_token));
-        setSettings(await getSettings(website.id, session.access_token));
-        setPayments((await listPaymentMethods(website.id, session.access_token)).data);
-        try {
-          setUsers((await listWebsiteUsers(website.id, session.access_token)).data);
-          setUsersForbidden(false);
-        } catch {
-          setUsers([]);
-          setUsersForbidden(true);
-        }
-        const entries = await Promise.all(
-          resources.map(async (resource) => {
-            try {
-              const result = await listMasterData(website.id, resource, session.access_token);
-              return [resource, result.data.length] as const;
-            } catch {
-              return [resource, 0] as const;
-            }
-          }),
-        );
-        setCounts(Object.fromEntries(entries));
-      }
+      await applySession(session);
+      setPassword("");
       setStatus("");
     } catch {
       setStatus(t.error);
     }
+  }
+
+  async function onLogout() {
+    try {
+      await logout(accessToken);
+    } catch {
+      // The local session is cleared either way.
+    }
+    if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    setAccessToken("");
+    setWebsites([]);
+    setBrand(null);
+    setSettings(null);
+    setUsers([]);
+    setPayments([]);
+    setCounts({});
+    setStatus("");
   }
 
 
@@ -295,6 +355,9 @@ export default function HomePage() {
                 <input id="password" value={password} onChange={(event) => setPassword(event.target.value)} type="password" required />
               </div>
               <button className="button" type="submit">{t.login}</button>
+              {accessToken ? (
+                <button className="button" type="button" onClick={onLogout}>{t.logout}</button>
+              ) : null}
               <p className="form-hint">{t.signInHint}</p>
               {status ? <p role="status">{status}</p> : null}
             </form>

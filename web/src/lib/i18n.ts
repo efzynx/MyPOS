@@ -90,6 +90,8 @@ export const dictionaries = {
     active: "Active",
     initialPassword: "Initial password",
     ownerOnly: "Only the owner can change this area",
+    logout: "Log out",
+    sessionRestored: "Session restored",
   },
   id: {
     appName: "MyPOS",
@@ -180,6 +182,8 @@ export const dictionaries = {
     active: "Aktif",
     initialPassword: "Kata sandi awal",
     ownerOnly: "Hanya owner yang dapat mengubah area ini",
+    logout: "Keluar",
+    sessionRestored: "Sesi dipulihkan",
   },
 } as const;
 

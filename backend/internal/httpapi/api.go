@@ -84,7 +84,7 @@ func New(repo repository.Repository, cfg config.Config, logger *slog.Logger) htt
 	mux.Handle("POST /api/v1/websites/{website_id}/products", api.auth(http.HandlerFunc(api.createProduct)))
 	mux.Handle("GET /api/v1/websites/{website_id}/raw-materials", api.auth(http.HandlerFunc(api.listRawMaterials)))
 	mux.Handle("POST /api/v1/websites/{website_id}/raw-materials", api.auth(http.HandlerFunc(api.createRawMaterial)))
-	return api.requestID(mux)
+	return api.cors(api.requestID(mux))
 }
 
 func (a *API) requestID(next http.Handler) http.Handler {
@@ -98,6 +98,71 @@ func (a *API) requestID(next http.Handler) http.Handler {
 		w.Header().Set("X-Request-ID", id)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey, id)))
 	})
+}
+
+const refreshCookieName = "mypos_refresh"
+
+// cors allows the separate web client to call the API with credentials.
+// Only configured origins are reflected, never a wildcard, because the
+// refresh cookie must not be usable from arbitrary sites.
+func (a *API) cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		allowed := false
+		for _, candidate := range a.cfg.CORSOrigins {
+			if origin != "" && origin == candidate {
+				allowed = true
+			}
+		}
+		if allowed {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-MyPOS-Client, X-Request-ID")
+			w.Header().Set("Access-Control-Expose-Headers", "X-Request-ID")
+			w.Header().Add("Vary", "Origin")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *API) cookieSecure(r *http.Request) bool {
+	return a.cfg.CookieSecure || r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+}
+
+// setRefreshCookie stores the refresh token where web JavaScript cannot
+// read it. The path limits the cookie to the auth endpoints.
+func (a *API) setRefreshCookie(w http.ResponseWriter, r *http.Request, refreshToken string, expiresAt time.Time) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     refreshCookieName,
+		Value:    refreshToken,
+		Path:     "/api/v1/auth",
+		Expires:  expiresAt,
+		MaxAge:   int(time.Until(expiresAt).Seconds()),
+		HttpOnly: true,
+		Secure:   a.cookieSecure(r),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (a *API) clearRefreshCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     refreshCookieName,
+		Value:    "",
+		Path:     "/api/v1/auth",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   a.cookieSecure(r),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func isWebClient(r *http.Request) bool {
+	return r.Header.Get("X-MyPOS-Client") == "web"
 }
 
 func (a *API) health(w http.ResponseWriter, r *http.Request) {
@@ -211,10 +276,17 @@ func (a *API) writeSession(w http.ResponseWriter, r *http.Request, user domain.A
 		return
 	}
 	accessToken, accessExpiresAt := a.issueAccessToken(user.ID, session.ID)
+	a.setRefreshCookie(w, r, refreshToken, session.ExpiresAt)
+	bodyRefreshToken := refreshToken
+	if isWebClient(r) {
+		// The web client keeps the refresh token only in the httpOnly
+		// cookie, so it is not exposed to JavaScript in the body either.
+		bodyRefreshToken = ""
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"access_token":       accessToken,
 		"access_expires_at":  accessExpiresAt.Format(time.RFC3339),
-		"refresh_token":      refreshToken,
+		"refresh_token":      bodyRefreshToken,
 		"refresh_expires_at": session.ExpiresAt.Format(time.RFC3339),
 		"token_type":         "Bearer",
 		"expires_at":         accessExpiresAt.Format(time.RFC3339),
@@ -286,13 +358,27 @@ func (a *API) refresh(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusServiceUnavailable, "auth_not_configured", "Authentication is not configured")
 		return
 	}
-	req, ok := decode[refreshRequest](a, w, r)
-	if !ok {
-		return
+	var req refreshRequest
+	if r.ContentLength != 0 {
+		decoded, ok := decode[refreshRequest](a, w, r)
+		if !ok {
+			return
+		}
+		req = decoded
 	}
 	if strings.TrimSpace(req.RefreshToken) == "" {
-		a.writeError(w, r, http.StatusUnauthorized, "invalid_refresh_token", "Refresh token is invalid")
-		return
+		// Cookie refresh requires the custom client header. A cross-site
+		// form cannot set it, which blocks CSRF against the cookie.
+		if !isWebClient(r) {
+			a.writeError(w, r, http.StatusForbidden, "csrf_check_failed", "Cookie refresh requires the web client header")
+			return
+		}
+		cookie, err := r.Cookie(refreshCookieName)
+		if err != nil || strings.TrimSpace(cookie.Value) == "" {
+			a.writeError(w, r, http.StatusUnauthorized, "invalid_refresh_token", "Refresh token is invalid")
+			return
+		}
+		req.RefreshToken = cookie.Value
 	}
 	hash := hashRefreshToken(req.RefreshToken)
 	session, err := a.repo.SessionByRefreshHash(r.Context(), hash)
@@ -379,6 +465,7 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = a.repo.Audit(r.Context(), "", user.ID, "auth.logout", "auth_session", session.ID)
+	a.clearRefreshCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
 

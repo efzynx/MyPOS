@@ -66,7 +66,11 @@ export class ApiError extends Error {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...init.headers },
+    // The refresh token lives in an httpOnly cookie, so requests carry
+    // credentials and identify as the web client. JavaScript never reads
+    // or stores the refresh token.
+    credentials: "include",
+    headers: { "Content-Type": "application/json", "X-MyPOS-Client": "web", ...init.headers },
   });
   const payload = (response.status === 204 ? {} : await response.json()) as T & {
     error?: { code: string; message: string };
@@ -77,10 +81,37 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return payload;
 }
 
+export type Session = {
+  access_token: string;
+  access_expires_at: string;
+  refresh_expires_at: string;
+  session_id: string;
+  user: { id: string; name: string; email: string; phone: string; locale: "en" | "id" };
+  websites: Website[];
+};
+
 export function login(email: string, password: string) {
-  return request<{ access_token: string; refresh_token: string; session_id: string; websites: Website[] }>("/api/v1/auth/login", {
+  return request<Session>("/api/v1/auth/login", {
     method: "POST",
     body: JSON.stringify({ email, password }),
+  });
+}
+
+// Refresh uses the httpOnly cookie. The Web Locks API serializes refresh
+// across tabs so two tabs do not rotate the same token and trip the
+// server-side reuse detection.
+export function refreshSession() {
+  const run = () => request<Session>("/api/v1/auth/refresh", { method: "POST" });
+  if (typeof navigator !== "undefined" && "locks" in navigator) {
+    return navigator.locks.request("mypos-refresh", run);
+  }
+  return run();
+}
+
+export function logout(accessToken: string) {
+  return request<Record<string, never>>("/api/v1/auth/logout", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}` },
   });
 }
 
