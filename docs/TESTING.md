@@ -590,3 +590,11 @@ Bug keamanan dan kebocoran tenant minimal S1, dan S0 bila data operasional atau 
 - Bagan akun dan penutupan periode.
 
 Skenario yang bergantung pada placeholder tersebut memakai data dummy untuk pengujian template dan dikonfigurasi ulang untuk client tertentu.
+
+## Session notes
+
+### 2026-12-24
+
+- Testing must cover English and Indonesian language-key parity, language switching, localized validation and error messages, and date, number, currency, and time-zone formatting.
+- No application code or automated application tests exist yet. Current verification is limited to document links, repository file presence, and GitHub commit read-back.
+- The first implementation phase must add backend, web, mobile, contract, tenant-isolation, synchronization, and localization test foundations before feature work is called complete.

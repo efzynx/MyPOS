@@ -590,3 +590,15 @@ Bagian berikut boleh kosong, dummy, atau TBD pada template dan diisi saat dipaka
 3. Apakah HPP harus memasukkan tenaga kerja dan overhead?
 4. Siapa yang boleh melihat jurnal, margin, piutang, dan hutang?
 5. Kapan periode laporan ditutup dan siapa yang menyetujuinya?
+
+## Session notes
+
+### 2026-12-24
+
+- MyPOS was confirmed as a reusable template for future clients, not a one-off application for a single store. A new client project should start from the template core and then adjust brand, website, enabled modules, seed data, and business rules.
+- The template identity stays general. Neutral MyPOS presets are used instead of presets tied to food, coffee, groceries, bakery, or another single business field.
+- Raw-material flow, recipes, production, waste, costing, returns, payment terms, tax, chart of accounts, hardware, offline depth, and domain arrangement may remain dummy, placeholder, or TBD until a client defines them.
+- The application must support complete English (`en`) and Indonesian (`id`) localization. English is the default, and users can change the language in the application.
+- Repository documentation and repository work use English. Personal communication with the maintainer uses Indonesian. Older Indonesian planning documents still need gradual English translation.
+- Every work session now ends by updating this PRD and the TRD with dated session notes.
+- No application code has been implemented yet. The next product decision is whether to scaffold the Go backend, Next.js web client, and Kotlin Compose mobile client, or refine the documents first.

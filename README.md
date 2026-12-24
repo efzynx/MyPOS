@@ -1,20 +1,21 @@
 # MyPOS
 
-MyPOS adalah template reusable untuk aplikasi POS, inventaris, dan akuntansi yang dapat dikonfigurasi per client, website, dan brand. Tujuannya agar pembuatan aplikasi untuk client baru tidak dimulai dari nol: core, modul, dokumen, dan titik konfigurasi sudah tersedia, lalu detail bisnis client diisi atau disesuaikan.
+MyPOS is a reusable POS, inventory, and accounting template that can be configured for each client, website, and brand. A new client project should not start from zero: the core, modules, documents, and configuration points are prepared first, then the client's business details are filled in or adjusted.
 
-Repositori ini saat ini berisi dokumen perencanaan terpisah. Kode aplikasi belum ditambahkan.
+The repository currently contains planning and guidance documents. Application code has not been added yet.
 
-## Stack terkunci
+## Locked stack
 
-- Backend berdiri sendiri: Go dan PostgreSQL.
-- Frontend web terpisah: Next.js dan TypeScript.
-- Mobile Android: Kotlin dan Jetpack Compose.
-- Arsitektur: API-first. Web dan mobile mengonsumsi API backend yang sama.
-- Multi-website dan white-label: satu core untuk banyak website atau toko, satu brand aktif per website, dan data terisolasi per `website_id`.
+- Standalone backend: Go and PostgreSQL.
+- Separate web frontend: Next.js and TypeScript.
+- Android mobile client: Kotlin and Jetpack Compose.
+- API-first architecture. Web and mobile consume the same backend API.
+- Multi-website and white-label support: one core for many websites or stores, one active brand per website, and data isolated by `website_id`.
+- Application languages: English (`en`) by default and complete Indonesian (`id`) localization.
 
-Komponen backend yang diusulkan adalah `chi` atau standard library Go, `pgx`, `sqlc`, `goose`, dan OpenAPI.
+The proposed backend pieces are `chi` or the Go standard library, `pgx`, `sqlc`, `goose`, and OpenAPI.
 
-## Struktur repositori
+## Repository structure
 
 ```text
 .
@@ -28,27 +29,33 @@ Komponen backend yang diusulkan adalah `chi` atau standard library Go, `pgx`, `s
     └── ARCHITECTURE.md
 ```
 
-## Dokumen
+## Documents
 
-- [AGENTS.md](AGENTS.md): aturan kerja agent, batas arsitektur, aturan template dan client, integritas data, API, testing, workflow, dan definition of done.
-- [PRD](docs/PRD.md): kebutuhan produk, peran, scope, modul, aturan bisnis, perhitungan, keamanan, dan acceptance criteria.
-- [TRD](docs/TRD.md): kebutuhan teknis, stack, API, data, keamanan, bahasa aplikasi, sinkronisasi, testing, dan catatan teknis setiap sesi.
-- [Roadmap](docs/ROADMAP.md): fase pembangunan, deliverable backend, web, dan mobile, dependensi, milestone, serta exit criteria.
-- [Testing](docs/TESTING.md): strategi dan jenis testing per layer, matriks modul, skenario kritis, CI gates, dan release checklist.
-- [Architecture](docs/ARCHITECTURE.md): batas backend, web, dan mobile, kontrak API, tenant, idempotency, sinkronisasi, deployment, backup, dan observability.
+- [AGENTS.md](AGENTS.md): working rules for agents, architecture boundaries, template and client rules, data integrity, API, language, testing, session close, workflow, and definition of done.
+- [PRD](docs/PRD.md): product requirements, roles, scope, modules, business rules, calculations, security, acceptance criteria, and product session notes.
+- [TRD](docs/TRD.md): technical requirements, stack, API, data, security, application language, synchronization, testing, and technical session notes.
+- [Roadmap](docs/ROADMAP.md): build phases, backend, web, and mobile deliverables, dependencies, milestones, and exit criteria.
+- [Testing](docs/TESTING.md): testing strategy, test types, module matrix, critical scenarios, CI gates, and release checklist.
+- [Architecture](docs/ARCHITECTURE.md): backend, web, and mobile boundaries, API contract, tenant isolation, idempotency, synchronization, deployment, backup, and observability.
 
-## Cara memakai untuk client baru
+Older planning documents that are still in Indonesian will be translated to English gradually. New repository documentation and repository work use English. Personal communication with the maintainer uses Indonesian.
 
-1. Salin atau gunakan repositori ini sebagai titik awal proyek client.
-2. Baca PRD dan tandai modul yang aktif untuk client tersebut.
-3. Isi konfigurasi brand, website, domain, kontak, dan tampilan struk.
-4. Ganti data dummy dan placeholder dengan aturan bisnis client.
-5. Tentukan modul opsional yang dipakai, misalnya bahan baku, resep, produksi, waste, atau offline penuh.
-6. Sesuaikan roadmap dan skenario testing dengan scope client.
-7. Implementasikan backend, web, dan mobile berdasarkan kontrak API yang sama.
+## Using the template for a new client
 
-## Status placeholder dan dummy
+1. Copy or use this repository as the starting point for the client project.
+2. Read the PRD and mark the modules that are active for that client.
+3. Fill in the brand, website, domain, contact, language, and receipt configuration.
+4. Replace dummy data and placeholders with the client's business rules.
+5. Choose the optional modules, such as raw materials, recipes, production, waste, or full offline support.
+6. Adjust the roadmap and testing scenarios to the client scope.
+7. Implement the backend, web, and mobile clients against the same API contract.
 
-Detail spesifik client boleh kosong, dummy, atau TBD pada template. Contohnya alur bahan baku, resep, produksi, waste, metode costing, kebijakan retur, metode pembayaran, printer, scanner, laci kas, kebutuhan offline, domain, pajak, dan bagan akun.
+## Placeholder and dummy status
 
-Placeholder tersebut bukan keputusan final dan bukan blocker untuk menyiapkan core template. Saat template dipakai untuk client tertentu, placeholder diisi, modul yang tidak diperlukan dinonaktifkan, dan contoh dummy diganti dengan data serta aturan client.
+Client-specific details may stay empty, dummy, placeholder, or TBD in the template. Examples include raw-material flow, recipes, production, waste, costing method, return policy, payment methods, printer, scanner, cash drawer, offline needs, domain, tax, and chart of accounts.
+
+These placeholders are not final decisions and do not block preparation of the template core. When the template is used for a specific client, placeholders are filled in, unused modules are disabled, and dummy examples are replaced with client data and rules.
+
+## Session close
+
+Every work session ends by updating the PRD and TRD with dated session notes. The roadmap, testing document, architecture document, and README are also updated when the session affects them.

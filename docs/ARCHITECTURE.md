@@ -563,3 +563,12 @@ Log tidak boleh berisi kata sandi, token, rahasia, atau data pembayaran sensitif
 - Bagan akun dan penutupan periode.
 - Laporan konsolidasi antarwebsite.
 - Monorepo atau repo terpisah.
+
+## Session notes
+
+### 2026-12-24
+
+- The API-first boundary was confirmed: Go and PostgreSQL stand alone as the backend, while Next.js web and Kotlin Jetpack Compose mobile are separate clients of the same API.
+- English is the default application language, with complete Indonesian localization. API errors use stable codes and an English fallback message; clients localize user-facing messages from those codes.
+- Brand and website configuration must include the starting application language without preventing a user from changing it.
+- No application code, database schema, OpenAPI file, or deployment configuration has been implemented yet.

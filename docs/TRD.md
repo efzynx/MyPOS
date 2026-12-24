@@ -126,3 +126,5 @@ These items remain client configuration or TBD until a client scope defines them
 - Writing rules were defined: natural headings and prose, no stiff document-template phrasing, and sparse code comments that explain only non-obvious reasons or constraints.
 - The session-close rule was added: every session ends by updating the canonical PRD and TRD, plus any affected roadmap, testing, architecture, or README content.
 - No application code has been implemented yet. The repository currently contains planning and guidance documents.
+- Natural commit messages were required. Messages name the change directly, such as `Update API`, without `feat:`, `fix:`, `docs:`, `test:`, `chore:`, or a scope in parentheses.
+- Session-close document updates were prepared for the PRD, TRD, README, roadmap, testing, and architecture documents. Older Indonesian planning documents still need gradual English translation.
