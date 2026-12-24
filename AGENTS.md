@@ -1,141 +1,125 @@
-# MyPOS Agent Guidelines
+# Panduan Kerja MyPOS
 
-This document defines the product direction, architecture boundaries, workflow, and quality rules for agents working in the **MyPOS** repository.
+MyPOS adalah template aplikasi POS, inventaris, dan akuntansi yang bisa dipakai ulang untuk client berbeda. Tujuan utamanya sederhana: saat ada client baru, pekerjaan tidak dimulai dari nol. Core, modul, dan titik konfigurasinya sudah tersedia, lalu nama brand, tampilan, data awal, dan aturan bisnisnya disesuaikan.
 
-## 1. Project identity
+Template ini dibuat umum. Jangan mengunci nama, preset, atau alur utamanya ke satu bidang usaha seperti makanan, kopi, sembako, atau bakery. Satu core boleh dipakai untuk banyak website atau toko, tetapi setiap website hanya punya satu brand aktif dan datanya harus terpisah berdasarkan `website_id`.
 
-- Repository: `efzynx/MyPOS`
-- Product: MyPOS, a reusable white-label template for POS, inventory, and accounting applications.
-- Purpose: provide a ready core, module structure, documents, and configuration points so a new client project does not start from zero.
-- The template is general-purpose. Do not lock the core identity, naming, presets, or workflows to one business field such as food retail, coffee, groceries, or bakery.
-- One core may serve many websites or stores. Each website has one active brand configuration, and operational data must be isolated by `website_id`.
-- Client-specific details may remain empty, dummy, placeholder, or TBD in the template. They are configuration or onboarding decisions, not blockers for building the reusable core.
+Detail yang memang berbeda untuk setiap client boleh kosong, dummy, placeholder, atau TBD. Itu bukan penghalang untuk membangun core template. Detail tersebut baru diisi ketika template dipakai untuk client tertentu.
 
-## 2. Required reading
+## Dokumen yang perlu dibaca
 
-Before planning or implementing a feature, read the relevant documents:
+Sebelum mengerjakan fitur, baca bagian yang relevan dari dokumen berikut.
 
-- [README.md](README.md): template purpose, locked stack, repository structure, and client onboarding flow.
-- [docs/PRD.md](docs/PRD.md): product requirements, roles, scope, modules, business rules, calculations, security, and acceptance criteria.
-- [docs/ROADMAP.md](docs/ROADMAP.md): implementation phases, deliverables, dependencies, milestones, and exit criteria.
-- [docs/TESTING.md](docs/TESTING.md): testing strategy, test types, module matrix, critical scenarios, CI gates, and release checklist.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): system boundaries, API contract, tenancy, idempotency, synchronization, deployment, backup, and observability.
+- [README.md](README.md) menjelaskan tujuan template, stack yang sudah dikunci, struktur repo, dan cara memakainya untuk client baru.
+- [PRD.md](docs/PRD.md) berisi kebutuhan produk, peran pengguna, ruang lingkup, modul, aturan bisnis, perhitungan, keamanan, dan acceptance criteria.
+- [ROADMAP.md](docs/ROADMAP.md) berisi urutan pembangunan, deliverable backend, web, dan mobile, dependensi, milestone, dan exit criteria.
+- [TESTING.md](docs/TESTING.md) berisi strategi testing, matriks modul, skenario kritis, CI gates, dan release checklist.
+- [ARCHITECTURE.md](docs/ARCHITECTURE.md) menjelaskan batas backend, web, dan mobile, kontrak API, tenant, idempotency, sinkronisasi, deployment, backup, dan observability.
 
-If a request conflicts with these documents, surface the conflict and update the affected document in the same change when the maintainer approves the new direction.
+Kalau permintaan baru bertentangan dengan dokumen tersebut, sampaikan konfliknya. Setelah arah barunya disetujui maintainer, ubah dokumen yang terdampak pada perubahan yang sama.
 
-## 3. Communication and documentation
+## Cara menulis
 
-- Communicate with the maintainer in **Bahasa Indonesia**.
-- Keep responses direct, technical, and concise.
-- Do not use emojis or emoticons in chat replies, commit messages, code comments, or technical documentation.
-- Repository documentation is written in **English**, unless a document is intentionally maintained in Bahasa Indonesia for product planning. Do not mix languages inside one document without a clear reason.
-- Referenced file paths should be clickable Markdown links using the basename when practical.
-- Client-facing copy must be formal, professional, and free of placeholder claims presented as finished features.
+Gunakan Bahasa Indonesia saat berkomunikasi dengan maintainer. Jawaban sebaiknya langsung ke inti, teknis, dan tidak berputar-putar. Jangan memakai emoji atau emotikon di chat, commit message, komentar kode, maupun dokumentasi.
 
-## 4. Locked stack and architecture
+Judul dan subjudul ditulis seperti bahasa manusia biasa. Langsung sebut isi bagiannya, misalnya “Cara menulis kode” atau “Aturan transaksi”. Hindari gaya template dokumen yang kaku, judul generik yang tidak memberi informasi, dan kalimat pembuka seperti “dokumen ini bertujuan untuk”, “berikut adalah”, atau “pada bagian ini akan dijelaskan”. Kalau maksudnya bisa disampaikan dalam satu kalimat sederhana, jangan dibuat menjadi paragraf panjang.
 
-The stack is locked unless the maintainer explicitly changes it:
+Bullet hanya dipakai ketika daftarnya memang lebih mudah dibaca sebagai daftar. Jangan mengubah semua penjelasan menjadi bullet hanya agar terlihat rapi. Istilah teknis boleh tetap memakai bahasa Inggris bila itu istilah yang memang umum dipakai, tetapi kalimat di sekitarnya tetap natural dan tidak dicampur tanpa alasan.
 
-- Backend: standalone **Go** API with **PostgreSQL**.
-- Proposed backend components: `chi` or the Go standard library, `pgx`, `sqlc`, `goose`, and OpenAPI.
-- Web frontend: separate **Next.js** application written in **TypeScript**.
-- Mobile: Android application written in **Kotlin** with **Jetpack Compose**.
-- Architecture: API-first. Web and mobile consume the same backend API.
-- The backend owns business rules, authorization, tenancy, transactions, stock changes, HPP/COGS, journals, and reporting consistency.
-- Web and mobile must not access PostgreSQL directly and must not duplicate authoritative business calculations.
-- Do not move the backend into Next.js route handlers or server actions. Next.js is a client of the Go API.
-- Do not introduce Rust, Tauri, Svelte, Capacitor, React Native, or another application stack without explicit maintainer approval.
+Copy yang akan dilihat client harus formal dan profesional. Placeholder atau fitur yang belum selesai tidak boleh ditulis seolah-olah sudah siap dipakai.
 
-## 5. Template and client configuration rules
+## Stack yang sudah dikunci
 
-- Keep reusable core behavior separate from client configuration.
-- Brand configuration must be centralized and replaceable without editing every page. It includes at least brand name, website name, slug or domain, initials or logo, accent color, tagline, address, phone or WhatsApp, email, receipt header, and receipt footer.
-- Default presets must stay neutral, for example MyPOS Emerald, MyPOS Blue, MyPOS Graphite, MyPOS Terracotta, and Brand Netral.
-- Dummy data must be clearly marked as dummy and must be removable or replaceable during client onboarding.
-- Optional modules must be capable of being enabled or disabled per website or client where the PRD requires it.
-- Raw materials, recipes, production, waste, costing method, returns, payment terms, tax, chart of accounts, printer, scanner, cash drawer, offline depth, and domain arrangement are client configuration or TBD items until a client scope defines them.
-- Never present a placeholder, dummy flow, or unimplemented module as production-ready.
+Backend berdiri sendiri memakai Go dan PostgreSQL. Komponen yang diusulkan adalah `chi` atau standard library Go, `pgx`, `sqlc`, `goose`, dan OpenAPI.
 
-## 6. Domain and data integrity rules
+Frontend web dibuat terpisah memakai Next.js dan TypeScript. Aplikasi mobile Android memakai Kotlin dan Jetpack Compose. Web dan mobile sama-sama mengonsumsi API backend yang sama.
 
-- Roles are owner, warehouse admin, and cashier unless the PRD is explicitly revised.
-- Every operational record that belongs to a website or store must carry and enforce `website_id` isolation.
-- Authorization must be enforced in the backend. Hiding a menu in web or mobile is not authorization.
-- A completed sale must be recorded once and must consistently update stock, cash or receivable, revenue, HPP/COGS, shift totals, journal entries, dashboards, and reports.
-- Financial and inventory mutations must be transactional. Partial writes that leave stock, cash, receivable, or journal state inconsistent are defects.
-- Journal entries must balance: total debit equals total credit.
-- Money, quantity, tax, discount, and rounding rules must be explicit and tested. Do not use floating-point arithmetic for authoritative money calculations.
-- Stock mutations must be auditable. Prefer append-only mutation records and approved adjustments over silent stock overwrites.
-- Idempotency keys are required for transaction creation and synchronization operations that can be retried.
-- Offline operations must use durable local storage and an outbox or equivalent queue. Retrying synchronization must not duplicate transactions, stock mutations, payments, or journal entries.
-- Negative stock, returns, refunds, cancellations, recipe consumption, production output, and waste handling must follow the active client configuration and PRD rules. Do not invent a final policy when the template marks it TBD.
+Backend memegang aturan bisnis, otorisasi, pemisahan tenant, transaksi, perubahan stok, HPP, jurnal, dan konsistensi laporan. Web dan mobile tidak boleh mengakses PostgreSQL langsung dan tidak boleh membuat perhitungan bisnis versi sendiri yang dianggap sebagai sumber kebenaran.
 
-## 7. API rules
+Jangan memindahkan backend ke route handler atau server action Next.js. Next.js di proyek ini adalah client dari API Go. Jangan mengganti atau menambah stack seperti Rust, Tauri, Svelte, Capacitor, atau React Native tanpa persetujuan eksplisit maintainer.
 
-- Treat OpenAPI as the contract between backend, web, and mobile.
-- Version public API routes, for example `/api/v1`.
-- Keep request, response, pagination, filtering, sorting, and error formats consistent.
-- Validate all input in the backend, including tenant, role, ownership, state transition, quantity, price, discount, and payment state.
-- Never trust client-supplied totals, HPP, stock balances, journal amounts, role, or `website_id` without backend verification.
-- API changes must update OpenAPI, backend tests, and affected web or mobile clients in the same change or in an explicitly sequenced set of changes.
-- Breaking API changes require a new version or an approved migration path for existing clients.
+## Template dan konfigurasi client
 
-## 8. Web frontend rules
+Pisahkan perilaku core yang bisa dipakai ulang dari konfigurasi client. Nama brand, nama website, slug atau domain, inisial atau logo, warna aksen, tagline, alamat, nomor telepon atau WhatsApp, email, header struk, dan footer struk harus berasal dari konfigurasi terpusat. Mengganti brand tidak boleh mengharuskan perubahan di setiap halaman.
 
-- Build the web application as a separate Next.js TypeScript client of the Go API.
-- Keep brand identity driven by centralized configuration or API-provided website settings.
-- Design for responsive phone, tablet, and desktop use. POS and operational screens must remain usable on small Android phone screens and tablets.
-- Use clean operational UI: clear hierarchy, disciplined spacing and typography, sentence case, accessible controls, and no decorative AI-dashboard clutter.
-- Cover loading, empty, error, offline, permission-denied, and success states for operational screens.
-- Do not hard-code client names, domains, receipt text, colors, or business policies into page components.
+Preset bawaan tetap netral, misalnya MyPOS Emerald, MyPOS Blue, MyPOS Graphite, MyPOS Terracotta, dan Brand Netral. Data dummy harus terlihat jelas sebagai dummy dan mudah diganti atau dihapus saat template dipakai untuk client.
 
-## 9. Mobile rules
+Modul opsional harus bisa diaktifkan atau dimatikan per website atau client bila PRD membutuhkannya. Alur bahan baku, resep, produksi, waste, metode costing, retur, syarat pembayaran, pajak, bagan akun, printer, scanner, laci kas, kedalaman offline, dan pengaturan domain adalah konfigurasi client atau TBD sampai ruang lingkup client menentukannya.
 
-- Build mobile with Kotlin and Jetpack Compose.
-- Mobile consumes the same Go API and OpenAPI contract as web.
-- Design first for Android tablets while keeping phone layouts usable.
-- Local persistence, synchronization, printer, scanner, and cash-drawer behavior must be explicit in the PRD, architecture, and tests before being claimed as supported.
-- Hardware integrations must be isolated behind clear interfaces so a client can use different devices without rewriting POS flows.
-- Verify critical flows on a real Android device before declaring mobile work complete. A green CI build alone is not device verification.
+Jangan menyebut placeholder, alur dummy, atau modul yang belum diimplementasikan sebagai fitur yang sudah siap produksi.
 
-## 10. Testing rules
+## Aturan data dan transaksi
 
-Follow [docs/TESTING.md](docs/TESTING.md). At minimum, changes must consider:
+Peran pengguna adalah owner, admin gudang, dan kasir, kecuali PRD diubah secara eksplisit. Setiap data operasional milik website atau toko harus membawa `website_id` dan pemisahannya harus ditegakkan di backend. Menyembunyikan menu di web atau mobile bukan otorisasi.
 
-- Go unit tests for business rules and calculations.
-- Backend integration tests with PostgreSQL for transactions, tenancy, authorization, stock, HPP, journals, and reports.
-- Contract tests against OpenAPI.
-- Database migration tests, including upgrade and rollback or recovery expectations where applicable.
-- Web component and Playwright end-to-end tests for critical POS, inventory, and reporting flows.
-- Kotlin unit tests, Compose UI tests, and instrumented Android tests for critical mobile flows.
-- Offline and synchronization tests covering retry, duplication, conflict, and recovery.
-- Tenant isolation and security tests proving one website cannot read or mutate another website's data.
-- Accessibility and responsive tests for phone, tablet, and desktop layouts.
-- Hardware tests for printer, scanner, and cash drawer when those integrations are in scope.
-- Regression tests for every fixed defect that can reasonably be automated.
+Satu penjualan yang selesai hanya boleh tercatat satu kali. Penjualan itu harus memperbarui stok, kas atau piutang, pendapatan, HPP, total shift, jurnal, dashboard, dan laporan secara konsisten. Mutasi keuangan dan inventaris harus transaksional. Penulisan sebagian yang membuat stok, kas, piutang, atau jurnal tidak sinkron adalah bug.
 
-The critical end-to-end scenario is purchase or stock receipt, stock mutation, optional recipe or production flow, POS sale, payment or receivable, HPP recording, journal entry, dashboard, and report reconciliation.
+Jurnal harus seimbang, total debit sama dengan total kredit. Aturan uang, jumlah, pajak, diskon, dan pembulatan harus jelas dan teruji. Jangan memakai floating-point untuk perhitungan uang yang menjadi sumber kebenaran.
 
-## 11. Development workflow
+Mutasi stok harus bisa diaudit. Gunakan catatan mutasi yang tidak diubah diam-diam dan adjustment yang disetujui, bukan menimpa saldo stok tanpa jejak. Operasi yang bisa diulang, terutama pembuatan transaksi dan sinkronisasi, harus memakai idempotency key.
 
-- Work in small, reviewable changes tied to the roadmap phase and module being implemented.
-- Do not start a later roadmap phase by silently expanding scope. Record scope changes in the PRD or roadmap.
-- Keep backend, web, and mobile changes coordinated through the API contract.
-- Use Conventional Commits, for example `feat(backend): ...`, `feat(web): ...`, `feat(mobile): ...`, `fix(pos): ...`, `docs: ...`, `test: ...`, and `chore: ...`.
-- Do not commit secrets, credentials, tokens, private keys, production data, or client data.
-- Do not commit generated build output, local databases, temporary files, or large binary assets unless the maintainer explicitly approves their location and purpose.
-- Preserve unrelated work in the repository. Do not rewrite or delete another contributor's changes to make a task easier.
-- Before reporting completion, run the relevant tests and checks, inspect the diff, and state what was verified and what remains unverified.
+Operasi offline harus disimpan secara persisten di perangkat dan masuk antrean sinkronisasi atau outbox. Mengulang sinkronisasi tidak boleh menggandakan transaksi, mutasi stok, pembayaran, atau jurnal.
 
-## 12. Definition of done
+Stok negatif, retur, refund, pembatalan, konsumsi resep, hasil produksi, dan waste mengikuti konfigurasi client dan aturan PRD yang aktif. Kalau template masih menandainya TBD, jangan mengarang kebijakan final sendiri.
 
-A change is done only when:
+## API
 
-- The implementation matches the PRD, roadmap phase, architecture, and active client configuration.
-- Backend authorization and `website_id` isolation are enforced.
-- Business calculations and state transitions are tested.
-- OpenAPI and affected clients are updated for API changes.
-- Web and mobile states, including error and offline behavior where relevant, are handled.
-- Documentation is updated when behavior, scope, configuration, or operations change.
-- Relevant automated tests pass.
-- Any device, hardware, deployment, or manual verification still outstanding is stated explicitly.
+OpenAPI adalah kontrak antara backend, web, dan mobile. Route publik memakai versi, misalnya `/api/v1`. Format request, response, pagination, filter, sorting, dan error harus konsisten.
+
+Semua input divalidasi di backend, termasuk tenant, peran, kepemilikan data, perubahan status, jumlah, harga, diskon, dan status pembayaran. Jangan percaya total, HPP, saldo stok, nominal jurnal, peran, atau `website_id` dari client tanpa pemeriksaan backend.
+
+Perubahan API harus diikuti pembaruan OpenAPI, test backend, dan client web atau mobile yang terdampak. Perubahan yang merusak kompatibilitas membutuhkan versi baru atau jalur migrasi yang disetujui untuk client yang sudah berjalan.
+
+## Web
+
+Web adalah aplikasi Next.js TypeScript yang terpisah dan hanya berbicara dengan API Go. Identitas brand berasal dari konfigurasi terpusat atau pengaturan website dari API, bukan ditulis langsung di komponen halaman.
+
+Tampilan harus nyaman dipakai di ponsel, tablet, dan desktop. Layar POS dan operasional tetap harus bisa digunakan pada ponsel Android kecil maupun tablet. Gunakan hierarki yang jelas, jarak dan tipografi yang disiplin, sentence case, kontrol yang aksesibel, dan hindari dekorasi dashboard generik yang tidak membantu pekerjaan.
+
+Setiap layar operasional perlu menangani keadaan loading, kosong, error, offline, tidak punya izin, dan berhasil. Nama client, domain, teks struk, warna, dan kebijakan bisnis tidak boleh ditulis langsung di komponen halaman.
+
+## Mobile
+
+Mobile dibuat dengan Kotlin dan Jetpack Compose, lalu mengonsumsi API Go dan kontrak OpenAPI yang sama dengan web. Desain utamanya untuk tablet Android, tetapi layout ponsel tetap harus bisa dipakai.
+
+Penyimpanan lokal, sinkronisasi, printer, scanner, dan laci kas harus jelas di PRD, arsitektur, dan testing sebelum disebut didukung. Integrasi perangkat keras dipisahkan di balik interface yang jelas supaya client bisa memakai perangkat berbeda tanpa menulis ulang alur POS.
+
+Alur penting harus diverifikasi di perangkat Android asli sebelum pekerjaan mobile disebut selesai. Build CI yang hijau saja belum membuktikan aplikasi berjalan benar di perangkat.
+
+## Cara menulis kode
+
+Kode harus mudah dibaca tanpa bergantung pada komentar. Gunakan nama fungsi, variabel, tipe, dan file yang menjelaskan maksudnya. Pisahkan tanggung jawab dengan jelas, hindari fungsi yang terlalu panjang, dan jangan menyembunyikan aturan bisnis penting di tempat yang sulit ditemukan.
+
+Komentar tidak perlu ditekankan dan tidak perlu ada di setiap bagian. Jangan memberi komentar pada setiap baris atau blok hanya untuk mengulang apa yang sudah terlihat dari kode. Jangan membuat header file, banner, garis pemisah bagian, atau komentar template yang tidak menambah informasi.
+
+Komentar hanya dipakai bila ada alasan yang tidak terlihat dari kode, misalnya aturan bisnis yang tidak biasa, batasan dari perangkat atau layanan eksternal, workaround untuk bug tertentu, atau keputusan yang sengaja dipilih karena alasan keamanan dan konsistensi data. Tulis komentar sesingkat yang diperlukan dan jelaskan alasannya, bukan langkah-langkah kodenya.
+
+Kalau sebuah bagian terasa membutuhkan banyak komentar agar bisa dipahami, perbaiki dulu nama, struktur, atau pemisahan tanggung jawabnya. Komentar yang sudah tidak sesuai dengan kode harus diperbarui atau dihapus pada perubahan yang sama.
+
+## Testing
+
+Ikuti [TESTING.md](docs/TESTING.md). Perubahan perlu mempertimbangkan unit test Go untuk aturan bisnis dan perhitungan, integration test backend dengan PostgreSQL, contract test terhadap OpenAPI, dan test migrasi database.
+
+Web membutuhkan component test dan Playwright end-to-end test untuk alur POS, inventaris, dan laporan yang penting. Mobile membutuhkan unit test Kotlin, Compose UI test, dan instrumented test Android untuk alur penting.
+
+Testing juga harus mencakup sinkronisasi offline, retry, duplikasi, konflik, pemulihan, isolasi tenant, keamanan, aksesibilitas, dan layout ponsel, tablet, serta desktop. Printer, scanner, dan laci kas diuji bila integrasinya masuk ruang lingkup. Bug yang diperbaiki perlu regression test bila masuk akal untuk diautomasi.
+
+Skenario ujung ke ujung yang paling penting adalah pembelian atau penerimaan stok, mutasi stok, alur resep atau produksi bila aktif, penjualan POS, pembayaran atau piutang, pencatatan HPP, jurnal, dashboard, dan rekonsiliasi laporan.
+
+## Cara kerja
+
+Kerjakan perubahan dalam potongan kecil yang mudah direview dan sesuai fase roadmap serta modul yang sedang dibangun. Jangan memperluas ruang lingkup diam-diam. Kalau ruang lingkup berubah, catat di PRD atau roadmap.
+
+Perubahan backend, web, dan mobile dikoordinasikan lewat kontrak API. Commit message memakai Conventional Commits, misalnya `feat(backend): ...`, `feat(web): ...`, `feat(mobile): ...`, `fix(pos): ...`, `docs: ...`, `test: ...`, dan `chore: ...`.
+
+Jangan commit secret, kredensial, token, private key, data produksi, atau data client. Jangan commit hasil build, database lokal, file sementara, atau aset biner besar tanpa persetujuan maintainer mengenai lokasi dan tujuannya.
+
+Jaga pekerjaan kontributor lain. Jangan menulis ulang atau menghapus perubahan orang lain hanya untuk mempermudah tugas sendiri. Sebelum melaporkan selesai, jalankan test dan pemeriksaan yang relevan, lihat diff-nya, lalu sampaikan apa yang sudah diverifikasi dan apa yang belum.
+
+## Kapan pekerjaan dianggap selesai
+
+Pekerjaan dianggap selesai bila implementasinya sesuai PRD, fase roadmap, arsitektur, dan konfigurasi client yang aktif. Otorisasi backend dan isolasi `website_id` harus ditegakkan. Perhitungan bisnis dan perubahan status harus teruji.
+
+Perubahan API harus diikuti pembaruan OpenAPI dan client yang terdampak. Keadaan error dan offline di web atau mobile harus ditangani bila relevan. Dokumentasi diperbarui bila perilaku, ruang lingkup, konfigurasi, atau cara operasional berubah.
+
+Test otomatis yang relevan harus lulus. Bila verifikasi perangkat, perangkat keras, deployment, atau pemeriksaan manual masih belum dilakukan, sebutkan secara eksplisit dan jangan menyebut pekerjaan itu sudah sepenuhnya selesai.
