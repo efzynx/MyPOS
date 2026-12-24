@@ -1,3 +1,15 @@
 /** @type {import('next').NextConfig} */
-const nextConfig = {};
+const apiProxyUrl = process.env.API_PROXY_URL ?? "http://localhost:8080";
+
+const nextConfig = {
+  async rewrites() {
+    return [
+      {
+        source: "/api/:path*",
+        destination: `${apiProxyUrl}/api/:path*`,
+      },
+    ];
+  },
+};
+
 export default nextConfig;

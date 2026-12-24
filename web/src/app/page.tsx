@@ -62,6 +62,8 @@ export default function HomePage() {
   const [locale, setLocale] = useState<Locale>("en");
   const [presetId, setPresetId] = useState<string>(defaultBrand.id);
   const [navOpen, setNavOpen] = useState(false);
+  const [view, setView] = useState("pos");
+  const [restoring, setRestoring] = useState(true);
   const [email, setEmail] = useState("owner@demo.mypos.local");
   const [password, setPassword] = useState("");
   const [websites, setWebsites] = useState<Website[]>([]);
@@ -101,56 +103,39 @@ export default function HomePage() {
 
   const navGroups = useMemo(
     () => [
-      { title: t.overview, links: [[t.roadmapMap, t.allPhases]] },
       {
         title: t.accessCashier,
-        links: [
-          [t.login, t.foundation],
-          [t.posCashier, t.mvp],
-          [t.paymentReceipt, t.mvp],
-          [t.transactionHistory, t.mvp],
-          [t.cashierShift, t.mvp],
-        ],
+        links: [["pos", t.posCashier]],
       },
       {
         title: t.warehouseProduction,
         links: [
-          [t.warehouseDashboard, t.mvp],
-          [t.products, t.foundation],
-          [t.rawMaterials, t.foundation],
-          [t.recipesCost, t.mvp],
-          [t.production, t.later],
-          [t.categoriesUnits, t.foundation],
-          [t.stockMutations, t.mvp],
-          [t.purchasing, t.mvp],
-          [t.suppliers, t.foundation],
-          [t.stockOpname, t.later],
-        ],
-      },
-      {
-        title: t.ownerReports,
-        links: [
-          [t.ownerDashboard, t.mvp],
-          [t.salesReport, t.mvp],
-          [t.profitLoss, t.later],
-          [t.cashFlow, t.later],
-          [t.receivablesPayables, t.later],
-          [t.journal, t.later],
+          ["warehouse", t.warehouseDashboard],
+          ["recipes", t.recipes],
+          ["master", t.masterData],
         ],
       },
       {
         title: t.systemBrand,
         links: [
-          [t.users, t.foundation],
-          [t.settings, t.foundation],
-          [t.brandWebsite, t.foundation],
-          [t.offlineSync, t.later],
-          [t.profile, t.mvp],
+          ["users", t.users],
+          ["settings", t.settings],
+          ["brand", t.brandWebsite],
         ],
       },
     ],
     [t],
   );
+
+  const viewTitles: Record<string, string> = {
+    pos: t.posCashier,
+    warehouse: t.warehouseDashboard,
+    recipes: t.recipes,
+    master: t.masterData,
+    users: t.users,
+    settings: t.settings,
+    brand: t.brandWebsite,
+  };
 
   const labels = useMemo(
     () => ({
@@ -257,7 +242,10 @@ export default function HomePage() {
           setStatus(dictionaries.en.sessionRestored);
         }
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setRestoring(false);
+      });
     return () => {
       cancelled = true;
       if (refreshTimer.current) clearTimeout(refreshTimer.current);
@@ -587,6 +575,48 @@ export default function HomePage() {
     "--brand-accent-soft": preset.accentSoft,
   } as React.CSSProperties;
 
+  if (!accessToken) {
+    return (
+      <div className="login-shell" style={shellStyle}>
+        <main className="login-card">
+          <div className="brand-block">
+            <span className="brand-mark">{preset.initials}</span>
+            <div>
+              <div className="brand-name">{preset.name}</div>
+              <div className="brand-domain">{preset.domain}</div>
+            </div>
+          </div>
+          <h1>{t.login}</h1>
+          <p className="lead">{t.tagline}</p>
+          {restoring ? (
+            <p role="status">{t.loading}</p>
+          ) : (
+            <form onSubmit={onLogin} className="form">
+              <div className="field">
+                <label htmlFor="email">{t.email}</label>
+                <input id="email" value={email} onChange={(event) => setEmail(event.target.value)} type="email" required />
+              </div>
+              <div className="field">
+                <label htmlFor="password">{t.password}</label>
+                <input id="password" value={password} onChange={(event) => setPassword(event.target.value)} type="password" required />
+              </div>
+              <button className="button" type="submit">{t.login}</button>
+              <p className="form-hint">{t.signInHint}</p>
+              {status ? <p role="status">{status}</p> : null}
+            </form>
+          )}
+          <label className="topbar-language">
+            {t.language}
+            <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
+              <option value="en">{t.english}</option>
+              <option value="id">{t.indonesian}</option>
+            </select>
+          </label>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell" style={shellStyle}>
       <a className="skip-link" href="#content">{t.skipToContent}</a>
@@ -613,17 +643,19 @@ export default function HomePage() {
             <section key={group.title} className="nav-group" aria-label={group.title}>
               <h2 className="nav-group-title">{group.title}</h2>
               <ul className="nav-list">
-                {group.links.map(([title, phase]) => (
-                  <li key={title}>
-                    <a
+                {group.links.map(([key, title]) => (
+                  <li key={key}>
+                    <button
+                      type="button"
                       className="nav-link"
-                      href="#content"
-                      aria-current={title === t.login ? "page" : undefined}
-                      onClick={() => setNavOpen(false)}
+                      aria-current={view === key ? "page" : undefined}
+                      onClick={() => {
+                        setView(key);
+                        setNavOpen(false);
+                      }}
                     >
                       <span>{title}</span>
-                      <span className="nav-phase">{phase}</span>
-                    </a>
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -641,6 +673,7 @@ export default function HomePage() {
             <strong>{preset.name}</strong>
             <span>{preset.domain}</span>
           </div>
+          <button className="button" type="button" onClick={onLogout}>{t.logout}</button>
           <label className="topbar-language">
             {t.language}
             <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
@@ -651,63 +684,11 @@ export default function HomePage() {
         </header>
 
         <main className="content" id="content">
-          <p className="eyebrow">{t.foundation} / P0</p>
-          <h1>{t.login}</h1>
-          <p className="lead">{t.tagline}</p>
-          <ul className="tag-row">
-            <li><span className="tag">{t.phase} <strong>{t.foundation}</strong></span></li>
-            <li><span className="tag">{t.priority} <strong>P0</strong></span></li>
-            <li><span className="tag">{t.roleAccess} <strong>{t.cashier}, {t.warehouseAdmin}, {t.owner}</strong></span></li>
-          </ul>
+          <h1>{viewTitles[view]}</h1>
+          {website ? <p className="lead">{website.name} ({website.slug})</p> : null}
+          {status ? <p role="status">{status}</p> : null}
 
-          <dl className="meta-grid">
-            <div className="meta-item"><dt>{t.phase}</dt><dd>{t.foundation}</dd></div>
-            <div className="meta-item"><dt>{t.priority}</dt><dd>P0</dd></div>
-            <div className="meta-item"><dt>{t.roleAccess}</dt><dd>{t.cashier}, {t.warehouseAdmin}, {t.owner}</dd></div>
-            <div className="meta-item"><dt>{t.brand}</dt><dd>{preset.name}</dd></div>
-          </dl>
-
-          <section className="section panel panel-accent">
-            <h2>{t.foundationTitle}</h2>
-            <p>{t.foundationBody}</p>
-            <p className="muted">{t.dummyNotice}</p>
-            <form onSubmit={onLogin} className="form">
-              <div className="field">
-                <label htmlFor="email">{t.email}</label>
-                <input id="email" value={email} onChange={(event) => setEmail(event.target.value)} type="email" required />
-              </div>
-              <div className="field">
-                <label htmlFor="password">{t.password}</label>
-                <input id="password" value={password} onChange={(event) => setPassword(event.target.value)} type="password" required />
-              </div>
-              <button className="button" type="submit">{t.login}</button>
-              {accessToken ? (
-                <button className="button" type="button" onClick={onLogout}>{t.logout}</button>
-              ) : null}
-              <p className="form-hint">{t.signInHint}</p>
-              {status ? <p role="status">{status}</p> : null}
-            </form>
-          </section>
-
-          <section className="section">
-            <h2>{t.website}</h2>
-            <div className="panel">
-              {websites.length === 0 ? (
-                <p className="muted">{t.empty}</p>
-              ) : (
-                <ul>
-                  {websites.map((website) => (
-                    <li key={website.id}>{website.name} ({website.slug})</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </section>
-
-
-
-
-          {website && accessToken ? (
+          {view === "pos" && website ? (
             <section className="section panel">
               <h2>{t.pos}</h2>
               <h3>{t.shift}</h3>
@@ -813,7 +794,7 @@ export default function HomePage() {
             </section>
           ) : null}
 
-          {website && summary ? (
+          {view === "warehouse" && website && summary ? (
             <section className="section panel">
               <h2>{t.warehouseDashboard}</h2>
               <dl className="meta-grid">
@@ -879,7 +860,7 @@ export default function HomePage() {
           ) : null}
 
 
-          {website && summary ? (
+          {view === "recipes" && website && summary ? (
             <section className="section panel">
               <h2>{t.recipes}</h2>
               <ul>
@@ -1020,7 +1001,7 @@ export default function HomePage() {
             </section>
           ) : null}
 
-          {website && brand ? (
+          {view === "brand" && website && brand ? (
             <section className="section panel">
               <h2>{t.brandWebsite}</h2>
               <form onSubmit={onSaveBrand} className="form">
@@ -1053,7 +1034,7 @@ export default function HomePage() {
             </section>
           ) : null}
 
-          {website && settings ? (
+          {view === "settings" && website && settings ? (
             <section className="section panel">
               <h2>{t.settings}</h2>
               <form onSubmit={onSaveSettings} className="form">
@@ -1106,7 +1087,7 @@ export default function HomePage() {
             </section>
           ) : null}
 
-          {website ? (
+          {view === "users" && website ? (
             <section className="section panel">
               <h2>{t.users}</h2>
               {usersForbidden ? <p className="muted">{t.ownerOnly}</p> : null}
@@ -1143,6 +1124,7 @@ export default function HomePage() {
             </section>
           ) : null}
 
+          {view === "master" ? (
           <section className="section">
             <h2>{t.masterData}</h2>
             <div className="page-grid">
@@ -1158,6 +1140,7 @@ export default function HomePage() {
               ))}
             </div>
           </section>
+          ) : null}
         </main>
 
         <footer className="footer">
@@ -1167,11 +1150,11 @@ export default function HomePage() {
       </div>
 
       <nav className="bottom-bar" aria-label={t.menu}>
-        <a className="bottom-bar-link" href="#content" aria-current="page">{t.login}</a>
-        <a className="bottom-bar-link" href="#content">{t.posCashier}</a>
-        <a className="bottom-bar-link" href="#content">{t.products}</a>
-        <a className="bottom-bar-link" href="#content">{t.ownerDashboard}</a>
-        <button className="bottom-bar-menu" onClick={() => setNavOpen(true)}>{t.menu}</button>
+        <button type="button" className="bottom-bar-link" aria-current={view === "pos" ? "page" : undefined} onClick={() => setView("pos")}>{t.posCashier}</button>
+        <button type="button" className="bottom-bar-link" aria-current={view === "warehouse" ? "page" : undefined} onClick={() => setView("warehouse")}>{t.warehouseDashboard}</button>
+        <button type="button" className="bottom-bar-link" aria-current={view === "recipes" ? "page" : undefined} onClick={() => setView("recipes")}>{t.recipes}</button>
+        <button type="button" className="bottom-bar-link" aria-current={view === "master" ? "page" : undefined} onClick={() => setView("master")}>{t.masterData}</button>
+        <button type="button" className="bottom-bar-menu" onClick={() => setNavOpen(true)}>{t.menu}</button>
       </nav>
     </div>
   );
