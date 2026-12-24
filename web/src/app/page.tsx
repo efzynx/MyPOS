@@ -85,7 +85,7 @@ function money(minor: number): string {
     style: "currency",
     currency: "IDR",
     maximumFractionDigits: 0,
-  }).format((minor ?? 0) / 100);
+  }).format((minor ?? 0) / 100).replace(/^Rp\s?/, "Rp ");
 }
 function rupiahInput(minorValue: string): string {
   const value = Number(minorValue || 0);
@@ -208,6 +208,7 @@ export default function HomePage() {
   const applySession = useCallback(async (session: Session, preferredWebsiteId?: string) => {
     setWebsites(session.websites);
     setAccessToken(session.access_token);
+    setStatus("");
     const stored = preferredWebsiteId ?? localStorage.getItem("mypos-active-website") ?? "";
     const currentWebsite =
       session.websites.find((item) => item.id === stored && item.active !== false) ??
@@ -246,23 +247,21 @@ export default function HomePage() {
         }),
       );
       setCounts(Object.fromEntries(entries));
+      try { setSummary(await getInventorySummary(currentWebsite.id, session.access_token)); } catch { setSummary(null); }
+      try { setStock((await listStock(currentWebsite.id, session.access_token)).data); } catch { setStock([]); }
+      try { setPurchases((await listPurchases(currentWebsite.id, session.access_token)).data); } catch { setPurchases([]); }
       try {
-        setSummary(await getInventorySummary(currentWebsite.id, session.access_token));
-        setStock((await listStock(currentWebsite.id, session.access_token)).data);
-        setPurchases((await listPurchases(currentWebsite.id, session.access_token)).data);
         const supplierResult = await listMasterData(currentWebsite.id, "suppliers", session.access_token);
         setSuppliers(supplierResult.data);
-        const productResult = await listMasterData(currentWebsite.id, "products", session.access_token);
-        const rawResult = await listMasterData(currentWebsite.id, "raw-materials", session.access_token).catch(() => ({ data: [] }));
+      } catch { setSuppliers([]); }
+      try {
+        const productResult = await listMasterData(currentWebsite.id, "products", session.access_token).catch(() => ({ data: [] as Array<{ id: string; name: string }> }));
+        const rawResult = await listMasterData(currentWebsite.id, "raw-materials", session.access_token).catch(() => ({ data: [] as Array<{ id: string; name: string }> }));
         setCatalog([
           ...productResult.data.map((item) => ({ ...item, itemType: "product" })),
           ...rawResult.data.map((item) => ({ ...item, itemType: "raw_material" })),
         ]);
-      } catch {
-        setSummary(null);
-        setStock([]);
-        setPurchases([]);
-      }
+      } catch { setCatalog([]); }
       try { setCatalogItems((await listCatalog(currentWebsite.id, session.access_token)).data); } catch { setCatalogItems([]); }
       try { setCurrentShift((await getCurrentShift(currentWebsite.id, session.access_token)).shift); } catch { setCurrentShift(null); }
       try { setSales((await listSales(currentWebsite.id, session.access_token)).data); } catch { setSales([]); }
@@ -858,6 +857,7 @@ export default function HomePage() {
                       onClick={() => {
                         setView(key);
                         setNavOpen(false);
+                        window.scrollTo({ top: 0 });
                       }}
                     >
                       <span>{title}</span>
@@ -911,7 +911,11 @@ export default function HomePage() {
                 <div>
                   <h2>{t.shift}</h2>
                   {currentShift ? (
-                    <p>{t.openingCash}: {money(currentShift.opening_cash_minor)} - {t.cashSales}: {money(currentShift.cash_sales_minor)} - {t.expectedCash}: {money(currentShift.expected_cash_minor)}</p>
+                    <dl className="meta-grid" style={{ margin: 0 }}>
+                      <div className="meta-item"><dt>{t.openingCash}</dt><dd>{money(currentShift.opening_cash_minor)}</dd></div>
+                      <div className="meta-item"><dt>{t.cashSales}</dt><dd>{money(currentShift.cash_sales_minor)}</dd></div>
+                      <div className="meta-item"><dt>{t.expectedCash}</dt><dd>{money(currentShift.expected_cash_minor)}</dd></div>
+                    </dl>
                   ) : (
                     <p><span className="badge warn">{t.noOpenShift}</span></p>
                   )}
@@ -1107,7 +1111,7 @@ export default function HomePage() {
                           <td>{balance.item_name}</td><td>{balance.sku}</td>
                           <td className="num">{balance.quantity_milli / 1000}</td>
                           <td className="num">{money(balance.value_minor)}</td>
-                          <td>{balance.low_stock ? <span className="badge warn">{t.lowStock}</span> : <span className="badge ok">{t.available}</span>}</td>
+                          <td>{balance.quantity_milli <= 0 ? <span className="badge danger">{t.outOfStockLabel}</span> : balance.low_stock ? <span className="badge warn">{t.lowStock}</span> : <span className="badge ok">{t.available}</span>}</td>
                         </tr>
                       ))}
                     </tbody>
