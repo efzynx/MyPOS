@@ -16,21 +16,28 @@ import (
 // set. It implements the same repository contract as PostgreSQL so tenant,
 // role, and session rules stay testable. Seed data is dummy template data.
 type Store struct {
-	mu           sync.RWMutex
-	websites     map[string]domain.Website
-	brands       map[string]domain.Brand
-	users        map[string]domain.AuthUser
-	usersByEmail map[string]string
-	memberships  []domain.Membership
-	sessions     map[string]domain.Session
-	categories   map[string]domain.Category
-	units        map[string]domain.Unit
-	suppliers    map[string]domain.Supplier
-	products     map[string]domain.Product
-	rawMaterials map[string]domain.RawMaterial
-	settings     map[string]domain.WebsiteSettings
-	payments     map[string]domain.PaymentMethod
-	sequence     int
+	mu               sync.RWMutex
+	websites         map[string]domain.Website
+	brands           map[string]domain.Brand
+	users            map[string]domain.AuthUser
+	usersByEmail     map[string]string
+	memberships      []domain.Membership
+	sessions         map[string]domain.Session
+	categories       map[string]domain.Category
+	units            map[string]domain.Unit
+	suppliers        map[string]domain.Supplier
+	products         map[string]domain.Product
+	rawMaterials     map[string]domain.RawMaterial
+	settings         map[string]domain.WebsiteSettings
+	payments         map[string]domain.PaymentMethod
+	balances         map[string]domain.StockBalance
+	movements        []domain.StockMovement
+	batches          []domain.StockBatch
+	purchases        map[string]domain.Purchase
+	receipts         map[string]domain.PurchaseReceipt
+	purchasePayments []domain.PurchasePayment
+	journals         []domain.JournalEntry
+	sequence         int
 }
 
 func NewSeeded(dummyPassword string) *Store {

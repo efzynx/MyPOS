@@ -185,3 +185,97 @@ export function createPaymentMethod(websiteId: string, name: string, kind: strin
     body: JSON.stringify({ name, kind }),
   });
 }
+
+export type StockBalance = {
+  item_type: string;
+  item_id: string;
+  item_name: string;
+  sku: string;
+  quantity_milli: number;
+  average_cost_minor: number;
+  value_minor: number;
+  low_stock: boolean;
+};
+
+export type InventorySummary = {
+  total_value_minor: number;
+  low_stock_count: number;
+  out_of_stock_count: number;
+  pending_purchases: number;
+  payable_minor: number;
+};
+
+export type Purchase = {
+  id: string;
+  supplier_id: string;
+  supplier_name: string;
+  number: string;
+  status: string;
+  total_minor: number;
+  received_value_minor: number;
+  paid_minor: number;
+  payable_minor: number;
+  items: Array<{
+    id: string;
+    item_type: string;
+    item_id: string;
+    item_name: string;
+    quantity_ordered_milli: number;
+    quantity_received_milli: number;
+    unit_cost_minor: number;
+  }>;
+};
+
+export function getInventorySummary(websiteId: string, accessToken: string) {
+  return request<InventorySummary>(`/api/v1/websites/${websiteId}/inventory/summary`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listStock(websiteId: string, accessToken: string) {
+  return request<{ data: StockBalance[] }>(`/api/v1/websites/${websiteId}/stock`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function listPurchases(websiteId: string, accessToken: string) {
+  return request<{ data: Purchase[] }>(`/api/v1/websites/${websiteId}/purchases`, {
+    headers: authHeaders(accessToken),
+  });
+}
+
+export function createPurchase(
+  websiteId: string,
+  purchase: {
+    supplier_id: string;
+    items: Array<{ item_type: string; item_id: string; quantity_ordered_milli: number; unit_cost_minor: number }>;
+  },
+  accessToken: string,
+) {
+  return request<Purchase>(`/api/v1/websites/${websiteId}/purchases`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify(purchase),
+  });
+}
+
+export function receivePurchase(
+  websiteId: string,
+  purchaseId: string,
+  items: Array<{ purchase_item_id: string; quantity_milli: number }>,
+  accessToken: string,
+) {
+  return request<{ purchase: Purchase }>(`/api/v1/websites/${websiteId}/purchases/${purchaseId}/receive`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ idempotency_key: crypto.randomUUID(), items }),
+  });
+}
+
+export function payPurchase(websiteId: string, purchaseId: string, amountMinor: number, accessToken: string) {
+  return request<{ purchase: Purchase }>(`/api/v1/websites/${websiteId}/purchases/${purchaseId}/payments`, {
+    method: "POST",
+    headers: authHeaders(accessToken),
+    body: JSON.stringify({ amount_minor: amountMinor }),
+  });
+}

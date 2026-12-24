@@ -52,6 +52,25 @@ type Category struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type JournalEntry struct {
+	ID         pgtype.UUID
+	WebsiteID  pgtype.UUID
+	SourceType string
+	SourceID   string
+	Memo       string
+	CreatedBy  pgtype.UUID
+	CreatedAt  pgtype.Timestamptz
+}
+
+type JournalLine struct {
+	ID             pgtype.UUID
+	JournalEntryID pgtype.UUID
+	AccountCode    string
+	AccountName    string
+	DebitMinor     int64
+	CreditMinor    int64
+}
+
 type PaymentMethod struct {
 	ID        pgtype.UUID
 	WebsiteID pgtype.UUID
@@ -76,6 +95,58 @@ type Product struct {
 	UpdatedAt  pgtype.Timestamptz
 }
 
+type Purchase struct {
+	ID                 pgtype.UUID
+	WebsiteID          pgtype.UUID
+	SupplierID         pgtype.UUID
+	Number             string
+	Status             string
+	OrderedAt          pgtype.Timestamptz
+	ExpectedAt         pgtype.Timestamptz
+	DiscountMinor      int64
+	TaxMinor           int64
+	ShippingMinor      int64
+	SubtotalMinor      int64
+	TotalMinor         int64
+	ReceivedValueMinor int64
+	PaidMinor          int64
+	Note               string
+	CreatedBy          pgtype.UUID
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
+type PurchaseItem struct {
+	ID                    pgtype.UUID
+	PurchaseID            pgtype.UUID
+	ItemType              string
+	ItemID                pgtype.UUID
+	QuantityOrderedMilli  int64
+	QuantityReceivedMilli int64
+	UnitCostMinor         int64
+}
+
+type PurchasePayment struct {
+	ID              pgtype.UUID
+	WebsiteID       pgtype.UUID
+	PurchaseID      pgtype.UUID
+	PaymentMethodID pgtype.UUID
+	AmountMinor     int64
+	Note            string
+	CreatedBy       pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+}
+
+type PurchaseReceipt struct {
+	ID                 pgtype.UUID
+	WebsiteID          pgtype.UUID
+	PurchaseID         pgtype.UUID
+	IdempotencyKey     string
+	ReceivedValueMinor int64
+	CreatedBy          pgtype.UUID
+	CreatedAt          pgtype.Timestamptz
+}
+
 type RawMaterial struct {
 	ID        pgtype.UUID
 	WebsiteID pgtype.UUID
@@ -86,6 +157,45 @@ type RawMaterial struct {
 	Active    bool
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+}
+
+type StockBalance struct {
+	WebsiteID        pgtype.UUID
+	ItemType         string
+	ItemID           pgtype.UUID
+	QuantityMilli    int64
+	AverageCostMinor int64
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type StockBatch struct {
+	ID            pgtype.UUID
+	WebsiteID     pgtype.UUID
+	ItemType      string
+	ItemID        pgtype.UUID
+	BatchCode     string
+	ExpiresAt     pgtype.Date
+	QuantityMilli int64
+	CreatedAt     pgtype.Timestamptz
+}
+
+type StockMovement struct {
+	ID                 pgtype.UUID
+	WebsiteID          pgtype.UUID
+	ItemType           string
+	ItemID             pgtype.UUID
+	MovementType       string
+	QuantityDeltaMilli int64
+	BalanceBeforeMilli int64
+	BalanceAfterMilli  int64
+	UnitCostMinor      int64
+	ValueMinor         int64
+	SourceType         string
+	SourceID           string
+	BatchID            pgtype.UUID
+	Reason             string
+	CreatedBy          pgtype.UUID
+	CreatedAt          pgtype.Timestamptz
 }
 
 type Supplier struct {

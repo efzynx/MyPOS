@@ -6,17 +6,26 @@ import { dictionaries, Locale } from "@/lib/i18n";
 import {
   Brand,
   createPaymentMethod,
+  createPurchase,
   createWebsiteUser,
   getBrand,
+  getInventorySummary,
   getSettings,
+  InventorySummary,
   listMasterData,
   listPaymentMethods,
+  listPurchases,
+  listStock,
   listWebsiteUsers,
   login,
   logout,
+  payPurchase,
+  Purchase,
+  receivePurchase,
   refreshSession,
   Session,
   PaymentMethod,
+  StockBalance,
   updateBrand,
   updateSettings,
   Website,
@@ -44,6 +53,12 @@ export default function HomePage() {
   const [payments, setPayments] = useState<PaymentMethod[]>([]);
   const [newUser, setNewUser] = useState({ name: "", email: "", password: "", role: "cashier" as WebsiteUser["role"] });
   const [newPayment, setNewPayment] = useState({ name: "", kind: "cash" });
+  const [summary, setSummary] = useState<InventorySummary | null>(null);
+  const [stock, setStock] = useState<StockBalance[]>([]);
+  const [purchases, setPurchases] = useState<Purchase[]>([]);
+  const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([]);
+  const [catalog, setCatalog] = useState<Array<{ id: string; name: string; itemType: string }>>([]);
+  const [newPurchase, setNewPurchase] = useState({ supplierId: "", itemKey: "", quantity: "1", unitCost: "0" });
   const website = websites[0];
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const t = dictionaries[locale];
@@ -139,6 +154,23 @@ export default function HomePage() {
         }),
       );
       setCounts(Object.fromEntries(entries));
+      try {
+        setSummary(await getInventorySummary(currentWebsite.id, session.access_token));
+        setStock((await listStock(currentWebsite.id, session.access_token)).data);
+        setPurchases((await listPurchases(currentWebsite.id, session.access_token)).data);
+        const supplierResult = await listMasterData(currentWebsite.id, "suppliers", session.access_token);
+        setSuppliers(supplierResult.data);
+        const productResult = await listMasterData(currentWebsite.id, "products", session.access_token);
+        const rawResult = await listMasterData(currentWebsite.id, "raw-materials", session.access_token).catch(() => ({ data: [] }));
+        setCatalog([
+          ...productResult.data.map((item) => ({ ...item, itemType: "product" })),
+          ...rawResult.data.map((item) => ({ ...item, itemType: "raw_material" })),
+        ]);
+      } catch {
+        setSummary(null);
+        setStock([]);
+        setPurchases([]);
+      }
     }
     // Refresh shortly before the access token expires so the session
     // continues without asking for the password again.
@@ -155,6 +187,9 @@ export default function HomePage() {
           setUsers([]);
           setPayments([]);
           setCounts({});
+          setSummary(null);
+          setStock([]);
+          setPurchases([]);
         });
     }, refreshInMs);
   }, []);
@@ -203,9 +238,74 @@ export default function HomePage() {
     setUsers([]);
     setPayments([]);
     setCounts({});
+    setSummary(null);
+    setStock([]);
+    setPurchases([]);
     setStatus("");
   }
 
+
+
+  async function reloadInventory() {
+    if (!website || !accessToken) return;
+    setSummary(await getInventorySummary(website.id, accessToken));
+    setStock((await listStock(website.id, accessToken)).data);
+    setPurchases((await listPurchases(website.id, accessToken)).data);
+  }
+
+  async function onCreatePurchase(event: FormEvent) {
+    event.preventDefault();
+    if (!website) return;
+    const [itemType, itemId] = newPurchase.itemKey.split("|");
+    try {
+      await createPurchase(
+        website.id,
+        {
+          supplier_id: newPurchase.supplierId,
+          items: [{
+            item_type: itemType,
+            item_id: itemId,
+            quantity_ordered_milli: Math.round(Number(newPurchase.quantity) * 1000),
+            unit_cost_minor: Number(newPurchase.unitCost),
+          }],
+        },
+        accessToken,
+      );
+      await reloadInventory();
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+  async function onReceiveRemaining(purchase: Purchase) {
+    if (!website) return;
+    const items = purchase.items
+      .filter((item) => item.quantity_received_milli < item.quantity_ordered_milli)
+      .map((item) => ({
+        purchase_item_id: item.id,
+        quantity_milli: item.quantity_ordered_milli - item.quantity_received_milli,
+      }));
+    if (items.length === 0) return;
+    try {
+      await receivePurchase(website.id, purchase.id, items, accessToken);
+      await reloadInventory();
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
+
+  async function onPayPayable(purchase: Purchase) {
+    if (!website || purchase.payable_minor <= 0) return;
+    try {
+      await payPurchase(website.id, purchase.id, purchase.payable_minor, accessToken);
+      await reloadInventory();
+      setStatus(t.saved);
+    } catch {
+      setStatus(t.error);
+    }
+  }
 
   async function onSaveBrand(event: FormEvent) {
     event.preventDefault();
@@ -378,6 +478,72 @@ export default function HomePage() {
             </div>
           </section>
 
+
+
+          {website && summary ? (
+            <section className="section panel">
+              <h2>{t.warehouseDashboard}</h2>
+              <dl className="meta-grid">
+                <div className="meta-item"><dt>{t.inventoryValue}</dt><dd>{summary.total_value_minor}</dd></div>
+                <div className="meta-item"><dt>{t.lowStock}</dt><dd>{summary.low_stock_count}</dd></div>
+                <div className="meta-item"><dt>{t.outOfStock}</dt><dd>{summary.out_of_stock_count}</dd></div>
+                <div className="meta-item"><dt>{t.pendingPurchases}</dt><dd>{summary.pending_purchases}</dd></div>
+                <div className="meta-item"><dt>{t.payable}</dt><dd>{summary.payable_minor}</dd></div>
+              </dl>
+              <h3>{t.stock}</h3>
+              <ul>
+                {stock.map((balance) => (
+                  <li key={`${balance.item_type}-${balance.item_id}`}>
+                    {balance.item_name} ({balance.sku}) - {t.quantity}: {balance.quantity_milli / 1000} - {t.inventoryValue}: {balance.value_minor}
+                    {balance.low_stock ? ` - ${t.lowStock}` : ""}
+                  </li>
+                ))}
+              </ul>
+              <h3>{t.purchases}</h3>
+              <ul>
+                {purchases.map((purchase) => (
+                  <li key={purchase.id}>
+                    {purchase.number} - {purchase.supplier_name} - {purchase.status} - {t.payable}: {purchase.payable_minor}
+                    {purchase.status === "ordered" || purchase.status === "partially_received" ? (
+                      <button className="button" type="button" onClick={() => onReceiveRemaining(purchase)}>{t.receiveRemaining}</button>
+                    ) : null}
+                    {purchase.payable_minor > 0 ? (
+                      <button className="button" type="button" onClick={() => onPayPayable(purchase)}>{t.payPayable}</button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+              <form onSubmit={onCreatePurchase} className="form">
+                <div className="field">
+                  <label htmlFor="purchase-supplier">{t.supplier}</label>
+                  <select id="purchase-supplier" value={newPurchase.supplierId} onChange={(event) => setNewPurchase({ ...newPurchase, supplierId: event.target.value })} required>
+                    <option value="" />
+                    {suppliers.map((supplier) => (
+                      <option key={supplier.id} value={supplier.id}>{supplier.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="purchase-item">{t.item}</label>
+                  <select id="purchase-item" value={newPurchase.itemKey} onChange={(event) => setNewPurchase({ ...newPurchase, itemKey: event.target.value })} required>
+                    <option value="" />
+                    {catalog.map((item) => (
+                      <option key={`${item.itemType}-${item.id}`} value={`${item.itemType}|${item.id}`}>{item.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="purchase-quantity">{t.quantity}</label>
+                  <input id="purchase-quantity" type="number" min="0.001" step="0.001" value={newPurchase.quantity} onChange={(event) => setNewPurchase({ ...newPurchase, quantity: event.target.value })} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="purchase-unit-cost">{t.unitCost}</label>
+                  <input id="purchase-unit-cost" type="number" min="0" value={newPurchase.unitCost} onChange={(event) => setNewPurchase({ ...newPurchase, unitCost: event.target.value })} required />
+                </div>
+                <button className="button" type="submit">{t.createPurchase}</button>
+              </form>
+            </section>
+          ) : null}
 
           {website && brand ? (
             <section className="section panel">

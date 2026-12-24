@@ -12,6 +12,12 @@ var ErrNotFound = errors.New("not found")
 
 var ErrConflict = errors.New("conflict")
 
+var ErrInsufficientStock = errors.New("insufficient stock")
+
+var ErrOverReceive = errors.New("received quantity exceeds ordered quantity")
+
+var ErrOverpay = errors.New("payment exceeds outstanding payable")
+
 type Repository interface {
 	UserByEmail(ctx context.Context, email string) (domain.AuthUser, error)
 	UserByID(ctx context.Context, id string) (domain.AuthUser, error)
@@ -57,6 +63,18 @@ type Repository interface {
 	AddProduct(ctx context.Context, product domain.Product) (domain.Product, error)
 	RawMaterials(ctx context.Context, websiteID string, limit, offset int) ([]domain.RawMaterial, int, error)
 	AddRawMaterial(ctx context.Context, material domain.RawMaterial) (domain.RawMaterial, error)
+
+	StockBalances(ctx context.Context, websiteID string, lowThresholdMilli int64) ([]domain.StockBalance, error)
+	StockMovements(ctx context.Context, websiteID string, limit, offset int) ([]domain.StockMovement, int, error)
+	AdjustStock(ctx context.Context, websiteID, userID, itemType, itemID string, deltaMilli, unitCostMinor int64, reason string, allowNegative bool) (domain.StockMovement, error)
+	CreatePurchase(ctx context.Context, userID string, purchase domain.Purchase, items []domain.PurchaseItem) (domain.Purchase, error)
+	Purchases(ctx context.Context, websiteID string, limit, offset int) ([]domain.Purchase, int, error)
+	PurchaseByID(ctx context.Context, websiteID, purchaseID string) (domain.Purchase, error)
+	ReceivePurchase(ctx context.Context, websiteID, purchaseID, userID, idempotencyKey string, items []domain.ReceiveItem) (domain.PurchaseReceipt, error)
+	RecordPurchasePayment(ctx context.Context, websiteID, purchaseID, userID, paymentMethodID string, amountMinor int64, note string) (domain.PurchasePayment, domain.Purchase, error)
+	PurchasePayments(ctx context.Context, websiteID, purchaseID string) ([]domain.PurchasePayment, error)
+	InventorySummary(ctx context.Context, websiteID string, lowThresholdMilli int64) (domain.InventorySummary, error)
+	JournalEntries(ctx context.Context, websiteID string, limit, offset int) ([]domain.JournalEntry, error)
 
 	Audit(ctx context.Context, websiteID, userID, action, entityType, entityID string) error
 }

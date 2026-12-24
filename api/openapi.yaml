@@ -651,6 +651,197 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+
+  /api/v1/websites/{website_id}/stock:
+    get:
+      summary: List stock balances with value and low-stock flags (owner and warehouse admin)
+      operationId: listStock
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: low_stock
+          in: query
+          schema: { type: boolean }
+      responses:
+        '200': { description: Stock balances }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/stock/movements:
+    get:
+      summary: List immutable stock movements
+      operationId: listStockMovements
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      responses:
+        '200': { description: Stock movements }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/stock/adjustments:
+    post:
+      summary: Adjust stock with a required reason, respecting the negative-stock setting
+      operationId: adjustStock
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [item_type, item_id, quantity_delta_milli, reason]
+              properties:
+                item_type: { type: string, enum: [product, raw_material] }
+                item_id: { type: string }
+                quantity_delta_milli: { type: integer, format: int64, description: Quantity change in milli-units, 1500 means 1.5 units }
+                unit_cost_minor: { type: integer, format: int64 }
+                reason: { type: string }
+      responses:
+        '201': { description: Adjustment movement created }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/inventory/summary:
+    get:
+      summary: Warehouse dashboard summary with inventory value, low stock, pending purchases, payable, expiring batches, and recent movements
+      operationId: inventorySummary
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      responses:
+        '200': { description: Inventory summary }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/purchases:
+    get:
+      summary: List purchases, optionally filtered by status
+      operationId: listPurchases
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, ordered, partially_received, received, cancelled] }
+      responses:
+        '200': { description: Purchases }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Create a purchase order. Stock does not move until goods are received
+      operationId: createPurchase
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [supplier_id, items]
+              properties:
+                supplier_id: { type: string }
+                number: { type: string }
+                expected_at: { type: string, format: date-time }
+                discount_minor: { type: integer, format: int64 }
+                tax_minor: { type: integer, format: int64 }
+                shipping_minor: { type: integer, format: int64 }
+                note: { type: string }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [item_type, item_id, quantity_ordered_milli, unit_cost_minor]
+                    properties:
+                      item_type: { type: string, enum: [product, raw_material] }
+                      item_id: { type: string }
+                      quantity_ordered_milli: { type: integer, format: int64 }
+                      unit_cost_minor: { type: integer, format: int64 }
+      responses:
+        '201': { description: Purchase created }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/purchases/{purchase_id}:
+    get:
+      summary: Get a purchase with its items and payments
+      operationId: getPurchase
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: purchase_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Purchase detail }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/purchases/{purchase_id}/receive:
+    post:
+      summary: Receive goods fully or partially. Idempotent per idempotency key, over-receiving is rejected, landed cost allocates tax, shipping, and discount
+      operationId: receivePurchase
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: purchase_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idempotency_key, items]
+              properties:
+                idempotency_key: { type: string }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [purchase_item_id, quantity_milli]
+                    properties:
+                      purchase_item_id: { type: string }
+                      quantity_milli: { type: integer, format: int64 }
+                      batch_code: { type: string }
+                      expires_at: { type: string, format: date }
+      responses:
+        '200': { description: Idempotent replay of an earlier receipt }
+        '201': { description: Goods received, stock and journal updated }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/purchases/{purchase_id}/payments:
+    post:
+      summary: Record a purchase payment against the payable
+      operationId: recordPurchasePayment
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WebsiteId' }
+        - name: purchase_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount_minor]
+              properties:
+                payment_method_id: { type: string }
+                amount_minor: { type: integer, format: int64 }
+                note: { type: string }
+      responses:
+        '201': { description: Payment recorded }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/websites/{website_id}/journals:
+    get:
+      summary: List balanced journal entries from purchasing
+      operationId: listJournals
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WebsiteId' }]
+      responses:
+        '200': { description: Journal entries }
+        '403': { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
     bearerAuth:

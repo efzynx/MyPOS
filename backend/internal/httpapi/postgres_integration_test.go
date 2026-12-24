@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -93,5 +94,56 @@ func TestPostgresFoundationFlow(t *testing.T) {
 	}
 	if rec := request(handler, http.MethodPost, "/api/v1/websites", owner.AccessToken, `{"name":"PG Second","slug":"pg-second"}`); rec.Code != http.StatusCreated {
 		t.Fatalf("create website status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// Inventory and purchasing flow against PostgreSQL. The seed supplier
+	// and product IDs are UUIDs, so read them from the API first.
+	suppliersRec := request(handler, http.MethodGet, "/api/v1/websites/"+websiteID+"/suppliers", owner.AccessToken, "")
+	productsRec := request(handler, http.MethodGet, "/api/v1/websites/"+websiteID+"/products", owner.AccessToken, "")
+	var suppliers, products struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(suppliersRec.Body.Bytes(), &suppliers); err != nil || len(suppliers.Data) == 0 {
+		t.Fatalf("seed suppliers missing: %v %s", err, suppliersRec.Body.String())
+	}
+	if err := json.Unmarshal(productsRec.Body.Bytes(), &products); err != nil || len(products.Data) == 0 {
+		t.Fatalf("seed products missing: %v %s", err, productsRec.Body.String())
+	}
+	purchaseBody := `{"supplier_id":"` + suppliers.Data[0].ID + `","number":"PO-PG-1","shipping_minor":5000,"items":[{"item_type":"product","item_id":"` + products.Data[0].ID + `","quantity_ordered_milli":10000,"unit_cost_minor":6000}]}`
+	purchaseRec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/purchases", owner.AccessToken, purchaseBody)
+	if purchaseRec.Code != http.StatusCreated {
+		t.Fatalf("create purchase status = %d, body = %s", purchaseRec.Code, purchaseRec.Body.String())
+	}
+	var purchase struct {
+		ID    string `json:"id"`
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(purchaseRec.Body.Bytes(), &purchase); err != nil {
+		t.Fatal(err)
+	}
+	receiveBody := `{"idempotency_key":"pg-recv-1","items":[{"purchase_item_id":"` + purchase.Items[0].ID + `","quantity_milli":10000,"batch_code":"PG1","expires_at":"2027-01-31"}]}`
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/purchases/"+purchase.ID+"/receive", owner.AccessToken, receiveBody); rec.Code != http.StatusCreated {
+		t.Fatalf("receive status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/purchases/"+purchase.ID+"/receive", owner.AccessToken, receiveBody); rec.Code != http.StatusOK {
+		t.Fatalf("replay receive status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	summaryRec := request(handler, http.MethodGet, "/api/v1/websites/"+websiteID+"/inventory/summary", owner.AccessToken, "")
+	var summary struct {
+		TotalValueMinor int64 `json:"total_value_minor"`
+		PayableMinor    int64 `json:"payable_minor"`
+	}
+	if err := json.Unmarshal(summaryRec.Body.Bytes(), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.TotalValueMinor != 65000 || summary.PayableMinor != 65000 {
+		t.Fatalf("summary = %+v, want value and payable 65000", summary)
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/"+websiteID+"/purchases/"+purchase.ID+"/payments", owner.AccessToken, `{"amount_minor":65000}`); rec.Code != http.StatusCreated {
+		t.Fatalf("payment status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 }

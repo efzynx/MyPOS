@@ -611,3 +611,5 @@ Bagian berikut boleh kosong, dummy, atau TBD pada template dan diisi saat dipaka
 - Owners can now manage websites, brand, users, settings, and payment methods. The last active owner of a website is protected from demotion, deactivation, and removal.
 
 - Web users stay signed in across reloads through a protected refresh cookie and automatic token refresh, without storing the refresh token in page storage.
+
+- Inventory is traceable from purchasing: stock only increases when goods are received, every change is an immutable movement, receiving twice with the same idempotency key does not add stock twice, and supplier payable follows the received value.

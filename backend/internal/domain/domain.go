@@ -167,3 +167,175 @@ type Session struct {
 func (s Session) ActiveAt(now time.Time) bool {
 	return s.RevokedAt == nil && now.Before(s.ExpiresAt)
 }
+
+// Quantities use milli-units so fractional stock (for example 1.5 kg)
+// stays in integers: 1500 means 1.5 units. Money stays in minor units.
+
+type StockBalance struct {
+	WebsiteID        string `json:"website_id"`
+	ItemType         string `json:"item_type"`
+	ItemID           string `json:"item_id"`
+	ItemName         string `json:"item_name"`
+	SKU              string `json:"sku"`
+	QuantityMilli    int64  `json:"quantity_milli"`
+	AverageCostMinor int64  `json:"average_cost_minor"`
+	ValueMinor       int64  `json:"value_minor"`
+	LowStock         bool   `json:"low_stock"`
+}
+
+type StockMovement struct {
+	ID                 string    `json:"id"`
+	WebsiteID          string    `json:"website_id"`
+	ItemType           string    `json:"item_type"`
+	ItemID             string    `json:"item_id"`
+	ItemName           string    `json:"item_name"`
+	MovementType       string    `json:"movement_type"`
+	QuantityDeltaMilli int64     `json:"quantity_delta_milli"`
+	BalanceBeforeMilli int64     `json:"balance_before_milli"`
+	BalanceAfterMilli  int64     `json:"balance_after_milli"`
+	UnitCostMinor      int64     `json:"unit_cost_minor"`
+	ValueMinor         int64     `json:"value_minor"`
+	SourceType         string    `json:"source_type"`
+	SourceID           string    `json:"source_id"`
+	Reason             string    `json:"reason"`
+	CreatedBy          string    `json:"created_by"`
+	CreatedAt          time.Time `json:"created_at"`
+}
+
+type StockBatch struct {
+	ID            string `json:"id"`
+	WebsiteID     string `json:"website_id"`
+	ItemType      string `json:"item_type"`
+	ItemID        string `json:"item_id"`
+	BatchCode     string `json:"batch_code"`
+	ExpiresAt     string `json:"expires_at,omitempty"`
+	QuantityMilli int64  `json:"quantity_milli"`
+}
+
+type PurchaseItem struct {
+	ID                    string `json:"id"`
+	PurchaseID            string `json:"purchase_id"`
+	ItemType              string `json:"item_type"`
+	ItemID                string `json:"item_id"`
+	ItemName              string `json:"item_name"`
+	QuantityOrderedMilli  int64  `json:"quantity_ordered_milli"`
+	QuantityReceivedMilli int64  `json:"quantity_received_milli"`
+	UnitCostMinor         int64  `json:"unit_cost_minor"`
+}
+
+type Purchase struct {
+	ID                 string         `json:"id"`
+	WebsiteID          string         `json:"website_id"`
+	SupplierID         string         `json:"supplier_id"`
+	SupplierName       string         `json:"supplier_name"`
+	Number             string         `json:"number"`
+	Status             string         `json:"status"`
+	OrderedAt          time.Time      `json:"ordered_at"`
+	ExpectedAt         *time.Time     `json:"expected_at,omitempty"`
+	DiscountMinor      int64          `json:"discount_minor"`
+	TaxMinor           int64          `json:"tax_minor"`
+	ShippingMinor      int64          `json:"shipping_minor"`
+	SubtotalMinor      int64          `json:"subtotal_minor"`
+	TotalMinor         int64          `json:"total_minor"`
+	ReceivedValueMinor int64          `json:"received_value_minor"`
+	PaidMinor          int64          `json:"paid_minor"`
+	PayableMinor       int64          `json:"payable_minor"`
+	Note               string         `json:"note"`
+	Items              []PurchaseItem `json:"items,omitempty"`
+	CreatedAt          time.Time      `json:"created_at"`
+}
+
+type ReceiveItem struct {
+	PurchaseItemID string `json:"purchase_item_id"`
+	QuantityMilli  int64  `json:"quantity_milli"`
+	BatchCode      string `json:"batch_code"`
+	ExpiresAt      string `json:"expires_at"`
+}
+
+type PurchaseReceipt struct {
+	ID                 string   `json:"id"`
+	PurchaseID         string   `json:"purchase_id"`
+	ReceivedValueMinor int64    `json:"received_value_minor"`
+	Purchase           Purchase `json:"purchase"`
+	Replayed           bool     `json:"replayed"`
+}
+
+type PurchasePayment struct {
+	ID              string    `json:"id"`
+	PurchaseID      string    `json:"purchase_id"`
+	PaymentMethodID string    `json:"payment_method_id,omitempty"`
+	AmountMinor     int64     `json:"amount_minor"`
+	Note            string    `json:"note"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+type JournalLine struct {
+	AccountCode string `json:"account_code"`
+	AccountName string `json:"account_name"`
+	DebitMinor  int64  `json:"debit_minor"`
+	CreditMinor int64  `json:"credit_minor"`
+}
+
+type JournalEntry struct {
+	ID         string        `json:"id"`
+	WebsiteID  string        `json:"website_id"`
+	SourceType string        `json:"source_type"`
+	SourceID   string        `json:"source_id"`
+	Memo       string        `json:"memo"`
+	Lines      []JournalLine `json:"lines"`
+	CreatedAt  time.Time     `json:"created_at"`
+}
+
+type InventorySummary struct {
+	TotalValueMinor  int64           `json:"total_value_minor"`
+	LowStockCount    int             `json:"low_stock_count"`
+	OutOfStockCount  int             `json:"out_of_stock_count"`
+	PendingPurchases int             `json:"pending_purchases"`
+	PayableMinor     int64           `json:"payable_minor"`
+	ExpiringBatches  []StockBatch    `json:"expiring_batches"`
+	RecentMovements  []StockMovement `json:"recent_movements"`
+	LowStockItems    []StockBalance  `json:"low_stock_items"`
+}
+
+// LineValueMinor converts a milli quantity at a unit cost into minor
+// units, rounding half up for positive values.
+func LineValueMinor(quantityMilli, unitCostMinor int64) int64 {
+	value := quantityMilli * unitCostMinor
+	if value >= 0 {
+		return (value + 500) / 1000
+	}
+	return (value - 500) / 1000
+}
+
+// AllocatedUnitCost spreads purchase-level extra costs (tax and shipping
+// minus discount) across items in proportion to their ordered value, so
+// inventory carries the landed cost. The result is a unit cost in minor.
+func AllocatedUnitCost(item PurchaseItem, subtotalMinor, extraMinor int64) int64 {
+	if item.QuantityOrderedMilli <= 0 {
+		return item.UnitCostMinor
+	}
+	itemValue := LineValueMinor(item.QuantityOrderedMilli, item.UnitCostMinor)
+	allocated := int64(0)
+	if subtotalMinor > 0 {
+		allocated = extraMinor * itemValue / subtotalMinor
+	}
+	totalValue := itemValue + allocated
+	if totalValue < 0 {
+		totalValue = 0
+	}
+	return totalValue * 1000 / item.QuantityOrderedMilli
+}
+
+// MovingAverageCost returns the new average unit cost after receiving
+// quantity at the given unit cost into an existing balance.
+func MovingAverageCost(balanceQuantityMilli, balanceAverageCostMinor, receivedQuantityMilli, receivedUnitCostMinor int64) int64 {
+	if balanceQuantityMilli <= 0 {
+		return receivedUnitCostMinor
+	}
+	totalQuantity := balanceQuantityMilli + receivedQuantityMilli
+	if totalQuantity <= 0 {
+		return receivedUnitCostMinor
+	}
+	totalValue := balanceQuantityMilli*balanceAverageCostMinor + receivedQuantityMilli*receivedUnitCostMinor
+	return totalValue / totalQuantity
+}

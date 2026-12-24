@@ -456,3 +456,173 @@ func TestCORSPreflightAndDisallowedOrigin(t *testing.T) {
 		t.Fatal("disallowed origin must not receive CORS headers")
 	}
 }
+
+func TestInventoryPurchaseFlow(t *testing.T) {
+	handler := testHandler()
+	owner := login(t, handler, "owner@demo.mypos.local")
+	cashier := login(t, handler, "cashier@demo.mypos.local")
+
+	if rec := request(handler, http.MethodGet, "/api/v1/websites/web_demo/stock", cashier.AccessToken, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("cashier stock status = %d, want 403", rec.Code)
+	}
+
+	// Buy 10 dummy products at 6000 minor each, plus 5000 shipping.
+	rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases", owner.AccessToken,
+		`{"supplier_id":"sup_demo","number":"PO-001","shipping_minor":5000,"items":[{"item_type":"product","item_id":"prd_demo","quantity_ordered_milli":10000,"unit_cost_minor":6000}]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create purchase status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var purchase struct {
+		ID         string `json:"id"`
+		TotalMinor int64  `json:"total_minor"`
+		Items      []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &purchase); err != nil {
+		t.Fatal(err)
+	}
+	if purchase.TotalMinor != 65000 {
+		t.Fatalf("purchase total = %d, want 65000", purchase.TotalMinor)
+	}
+	itemID := purchase.Items[0].ID
+
+	// Stock must not move before receiving.
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/stock", owner.AccessToken, "")
+	var stock struct {
+		Data []struct {
+			ItemID        string `json:"item_id"`
+			QuantityMilli int64  `json:"quantity_milli"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &stock); err != nil {
+		t.Fatal(err)
+	}
+	for _, balance := range stock.Data {
+		if balance.ItemID == "prd_demo" && balance.QuantityMilli != 0 {
+			t.Fatalf("stock before receiving = %d, want 0", balance.QuantityMilli)
+		}
+	}
+
+	// Receive 4 of 10. Landed unit cost is 6500 after shipping allocation.
+	receiveBody := `{"idempotency_key":"recv-1","items":[{"purchase_item_id":"` + itemID + `","quantity_milli":4000,"batch_code":"B1","expires_at":"2027-01-31"}]}`
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases/"+purchase.ID+"/receive", owner.AccessToken, receiveBody)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("receive status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var receipt struct {
+		ReceivedValueMinor int64 `json:"received_value_minor"`
+		Purchase           struct {
+			Status       string `json:"status"`
+			PayableMinor int64  `json:"payable_minor"`
+		} `json:"purchase"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.ReceivedValueMinor != 26000 || receipt.Purchase.Status != "partially_received" || receipt.Purchase.PayableMinor != 26000 {
+		t.Fatalf("receipt = %+v, want value 26000 partially_received payable 26000", receipt)
+	}
+
+	// Replaying the same idempotency key must not add stock twice.
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases/"+purchase.ID+"/receive", owner.AccessToken, receiveBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("replay receive status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// Over-receiving is rejected.
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases/"+purchase.ID+"/receive", owner.AccessToken,
+		`{"idempotency_key":"recv-2","items":[{"purchase_item_id":"`+itemID+`","quantity_milli":7000}]}`)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("over-receive status = %d, want 422", rec.Code)
+	}
+
+	// Receive the remaining 6.
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases/"+purchase.ID+"/receive", owner.AccessToken,
+		`{"idempotency_key":"recv-3","items":[{"purchase_item_id":"`+itemID+`","quantity_milli":6000}]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("receive rest status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// Balance is 10 units, value 65000, movements explain it.
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/inventory/summary", owner.AccessToken, "")
+	var summary struct {
+		TotalValueMinor  int64 `json:"total_value_minor"`
+		PendingPurchases int   `json:"pending_purchases"`
+		PayableMinor     int64 `json:"payable_minor"`
+		ExpiringBatches  []struct {
+			BatchCode string `json:"batch_code"`
+		} `json:"expiring_batches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.TotalValueMinor != 65000 || summary.PendingPurchases != 0 || summary.PayableMinor != 65000 {
+		t.Fatalf("summary = %+v, want value 65000 pending 0 payable 65000", summary)
+	}
+	if len(summary.ExpiringBatches) != 1 || summary.ExpiringBatches[0].BatchCode != "B1" {
+		t.Fatalf("expiring batches = %+v", summary.ExpiringBatches)
+	}
+
+	// Pay part, then the rest; overpaying is rejected.
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases/"+purchase.ID+"/payments", owner.AccessToken, `{"amount_minor":20000}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("payment status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := request(handler, http.MethodPost, "/api/v1/websites/web_demo/purchases/"+purchase.ID+"/payments", owner.AccessToken, `{"amount_minor":999999}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("overpay status = %d, want 422", rec.Code)
+	}
+
+	// Journals balance.
+	rec = request(handler, http.MethodGet, "/api/v1/websites/web_demo/journals", owner.AccessToken, "")
+	var journals struct {
+		Data []struct {
+			Lines []struct {
+				DebitMinor  int64 `json:"debit_minor"`
+				CreditMinor int64 `json:"credit_minor"`
+			} `json:"lines"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &journals); err != nil {
+		t.Fatal(err)
+	}
+	if len(journals.Data) != 3 {
+		t.Fatalf("journal entries = %d, want 3", len(journals.Data))
+	}
+	for _, entry := range journals.Data {
+		debit, credit := int64(0), int64(0)
+		for _, line := range entry.Lines {
+			debit += line.DebitMinor
+			credit += line.CreditMinor
+		}
+		if debit != credit || debit == 0 {
+			t.Fatalf("journal not balanced: debit %d credit %d", debit, credit)
+		}
+	}
+
+	// Negative adjustment beyond stock is rejected by default policy.
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/stock/adjustments", owner.AccessToken,
+		`{"item_type":"product","item_id":"prd_demo","quantity_delta_milli":-20000,"reason":"damage"}`)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("negative adjustment status = %d, want 422", rec.Code)
+	}
+	rec = request(handler, http.MethodPost, "/api/v1/websites/web_demo/stock/adjustments", owner.AccessToken,
+		`{"item_type":"product","item_id":"prd_demo","quantity_delta_milli":-1000,"reason":"damage"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("adjustment status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var movement struct {
+		BalanceAfterMilli int64 `json:"balance_after_milli"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &movement); err != nil {
+		t.Fatal(err)
+	}
+	if movement.BalanceAfterMilli != 9000 {
+		t.Fatalf("balance after adjustment = %d, want 9000", movement.BalanceAfterMilli)
+	}
+
+	// Other website stock stays invisible.
+	if rec := request(handler, http.MethodGet, "/api/v1/websites/web_other/stock", owner.AccessToken, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("other website stock status = %d, want 404", rec.Code)
+	}
+}
